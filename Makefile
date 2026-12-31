@@ -56,10 +56,13 @@ override CFLAGS += -std=c17 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wvla \
 	-DTAM_GIZA_VERSION='"$(VERSION)"' \
 	-Isrc/core $(LIBTAM_CFLAGS) -ffile-prefix-map=$(CURDIR)=. -MMD -MP
 
-CORE_SRCS = src/core/giza_model.c src/core/giza_format.c src/core/giza_store.c
+CORE_SRCS = src/core/giza_model.c src/core/giza_format.c src/core/giza_store.c \
+	src/core/giza_query.c
 CORE_OBJS = $(patsubst src/%.c,$(B)/%.o,$(CORE_SRCS))
+CLI_SRCS = src/cli.c
+CLI_OBJS = $(patsubst src/%.c,$(B)/%.o,$(CLI_SRCS))
 MAIN_OBJ = $(B)/main.o
-TEST_NAMES = test_core
+TEST_NAMES = test_core test_query
 TEST_BINS = $(addprefix $(B)/tests/,$(TEST_NAMES))
 LIBS = $(LIBTAM_LIBS)
 
@@ -77,8 +80,8 @@ $(B)/%.o: src/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-$(B)/tam-giza: $(MAIN_OBJ) $(CORE_OBJS) $(LIBTAM_ARCHIVES)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(MAIN_OBJ) $(CORE_OBJS) $(LIBS)
+$(B)/tam-giza: $(MAIN_OBJ) $(CORE_OBJS) $(CLI_OBJS) $(LIBTAM_ARCHIVES)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(MAIN_OBJ) $(CORE_OBJS) $(CLI_OBJS) $(LIBS)
 
 $(B)/tests/%: tests/%.c $(CORE_OBJS) $(LIBTAM_ARCHIVES)
 	@mkdir -p $(@D)
@@ -90,6 +93,7 @@ check:
 _check:
 	+@$(RUN_STAGE) "Build tam-giza and tests" $(MAKE) $(PAR) --no-print-directory $(B)/tam-giza $(TEST_BINS)
 	@$(RUN_EACH) "Unit tests" $(TEST_BINS)
+	@$(RUN_STAGE) "CLI tests" $(LUA) tests/test_cli.lua $(B)/tam-giza
 
 test:
 	+@$(RUN_SESSION) "tam-giza: test" $(MAKE) --no-print-directory _check
@@ -123,4 +127,4 @@ clean:
 _clean:
 	@$(RUN_STAGE) "Remove build output" rm -rf build
 
--include $(MAIN_OBJ:.o=.d) $(CORE_OBJS:.o=.d)
+-include $(MAIN_OBJ:.o=.d) $(CORE_OBJS:.o=.d) $(CLI_OBJS:.o=.d)

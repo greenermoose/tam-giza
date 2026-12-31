@@ -1,0 +1,389 @@
+#!/usr/bin/env lua5.5
+-- Integration tests for the tam-giza non-interactive CLI.
+--
+--   lua5.5 tests/test_cli.lua ./build/tam-giza
+--
+-- Uses only the Lua 5.5 standard library. Every test runs in its own
+-- temporary workspace, removed on exit (including on failure).
+
+local bin = arg[1]
+if not bin then
+  io.stderr:write("usage: test_cli.lua <tam-giza binary>\n")
+  os.exit(2)
+end
+
+local failures = 0
+local pipe = assert(io.popen("mktemp -d /tmp/opencode/giza-cli-tests-XXXXXX"))
+local tmp_dir = assert(pipe:read("*l"))
+pipe:close()
+assert(tmp_dir and tmp_dir ~= "", "mktemp failed")
+
+local function shquote(s)
+  return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
+end
+
+local function cleanup()
+  if tmp_dir then os.execute("rm -rf " .. shquote(tmp_dir)) end
+end
+
+local function fail(msg)
+  io.stderr:write("FAIL " .. msg .. "\n")
+  failures = failures + 1
+end
+
+local function check(cond, msg)
+  if not cond then fail(msg) end
+  return cond
+end
+
+local function eq(actual, expected, msg)
+  if actual ~= expected then
+    fail(string.format("%s: got %q, expected %q", msg, tostring(actual), tostring(expected)))
+  end
+end
+
+local function path(ws, rel)
+  return ws .. "/" .. rel
+end
+
+local function read_file(p)
+  local f = io.open(p, "rb")
+  if not f then return nil end
+  local s = f:read("*a")
+  f:close()
+  return s
+end
+
+local function write_file(p, content)
+  local f = assert(io.open(p, "wb"))
+  assert(f:write(content))
+  assert(f:close())
+end
+
+local function exists(p)
+  return os.execute("test -e " .. shquote(p)) == true
+end
+
+local function run(args, opts)
+  opts = opts or {}
+  local out = path(tmp_dir, "stdout")
+  local err = path(tmp_dir, "stderr")
+  local cmd = shquote(bin)
+  for _, a in ipairs(args) do cmd = cmd .. " " .. shquote(a) end
+  cmd = cmd .. " >" .. shquote(out) .. " 2>" .. shquote(err)
+  if opts.env then
+    for k, v in pairs(opts.env) do
+      cmd = "env " .. shquote(k .. "=" .. tostring(v)) .. " " .. cmd
+    end
+  end
+  local ok, how, code = os.execute(cmd)
+  local rc
+  if type(ok) == "number" then rc = ok
+  elseif ok then rc = 0
+  elseif how == "exit" then rc = code
+  else rc = 1
+  end
+  return rc, read_file(out) or "", read_file(err) or ""
+end
+
+local counter = 0
+local function fresh_ws()
+  counter = counter + 1
+  local ws = path(tmp_dir, "ws-" .. counter)
+  local rc, out, err = run({ "init", "-w", ws })
+  eq(rc, 0, "init " .. ws .. " (stderr: " .. err .. ")")
+  return ws
+end
+
+local function test(name, fn)
+  local ok, msg = pcall(fn)
+  if not ok then fail(name .. ": error: " .. tostring(msg)) end
+end
+
+local function has(text, needle)
+  return text:find(needle, 1, true) ~= nil
+end
+
+test("version, help and usage errors", function()
+  local rc, out = run({ "--version" })
+  eq(rc, 0, "--version exit")
+  check(has(out, "tam-giza "), "--version prints version")
+
+  rc, out = run({ "--help" })
+  eq(rc, 0, "--help exit")
+  check(has(out, "init") and has(out, "check"), "--help lists commands")
+
+  rc = select(1, run({ "--bogus" }))
+  eq(rc, 2, "unknown global option exit")
+
+  rc = select(1, run({ "frobnicate" }))
+  eq(rc, 2, "unknown command exit")
+
+  rc = select(1, run({ "add", "--today", "not-a-date", "Task" }))
+  eq(rc, 2, "invalid --today exit")
+end)
+
+test("init creates valid workspace and refuses duplicates", function()
+  local ws = path(tmp_dir, "init-ws")
+  local rc, _, err = run({ "init", "-w", ws })
+  eq(rc, 0, "init exit (stderr: " .. err .. ")")
+  check(exists(path(ws, "giza.conf")), "giza.conf created")
+  check(exists(path(ws, "projects")), "projects/ created")
+  check(exists(path(ws, "tasks")), "tasks/ created")
+  rc = select(1, run({ "-w", ws, "check" }))
+  eq(rc, 0, "check on fresh workspace")
+
+  rc = select(1, run({ "init", "-w", ws }))
+  eq(rc, 1, "duplicate init exit")
+end)
+
+test("capture generates monotonic t-YYYYMMDD-NNNN IDs", function()
+  local ws = fresh_ws()
+  local rc, out, err = run({ "-w", ws, "--today", "2027-01-02", "add", "Buy shipping labels" })
+  eq(rc, 0, "first add exit (stderr: " .. err .. ")")
+  eq(out, "t-20270102-0001\n", "first generated ID")
+  check(exists(path(ws, "tasks/t-20270102-0001.md")), "first task file exists")
+
+  rc, out = run({ "-w", ws, "--today", "2027-01-02", "add", "Order envelopes" })
+  eq(rc, 0, "second add exit")
+  eq(out, "t-20270102-0002\n", "second generated ID")
+  check(exists(path(ws, "tasks/t-20270102-0002.md")), "second task file exists")
+
+  rc, out = run({ "-w", ws, "list", "inbox", "--today", "2027-01-02", "--tsv" })
+  eq(rc, 0, "list inbox exit")
+  local lines = {}
+  for line in out:gmatch("[^\n]+") do lines[#lines + 1] = line end
+  eq(#lines, 2, "inbox row count")
+  local fields = {}
+  for f in lines[1]:gmatch("[^\t]*") do fields[#fields + 1] = f end
+  eq(#fields, 11, "task TSV field count")
+  eq(fields[2], "t-20270102-0001", "TSV ID column")
+  eq(fields[3], "inbox", "TSV state column")
+  eq(fields[11], "Buy shipping labels", "TSV title column")
+end)
+
+test("clarify / refile via edit", function()
+  local ws = fresh_ws()
+  write_file(path(ws, "projects/ops.md"),
+    "format: 1\nid: p-ops\nslug: ops\nname: Operations\nstatus: active\n" ..
+    "created_at: 2026-12-01T00:00:00Z\nupdated_at: 2026-12-01T00:00:00Z\n---\nInternal ops.\n")
+
+  local rc, out, err = run({ "-w", ws, "--today", "2026-12-31", "add", "Refill label printer" })
+  eq(rc, 0, "add exit (stderr: " .. err .. ")")
+  local id = out:gsub("\n$", "")
+  eq(id, "t-20261231-0001", "added ID")
+
+  rc, _, err = run({ "-w", ws, "edit", id, "--state", "next", "--project", "ops",
+                     "--add-tag", "ops", "--priority", "high", "--due", "2027-01-05",
+                     "--resume-note", "Check toner level first" })
+  eq(rc, 0, "edit exit (stderr: " .. err .. ")")
+
+  rc, out = run({ "-w", ws, "list", "inbox", "--today", "2026-12-31", "--tsv" })
+  eq(rc, 0, "inbox exit")
+  eq(out, "", "inbox empty after refile")
+
+  rc, out = run({ "-w", ws, "list", "next", "--today", "2026-12-31", "--tsv" })
+  eq(rc, 0, "next exit")
+  check(has(out, id) and has(out, "\tops\t"), "refiled task in next")
+
+  rc, out, err = run({ "-w", ws, "show", id })
+  eq(rc, 0, "show exit (stderr: " .. err .. ")")
+  check(has(out, "state: next") and has(out, "project: ops") and
+        has(out, "priority: high") and has(out, "due: 2027-01-05") and
+        has(out, "resume_note: Check toner level first"), "show reflects edit")
+end)
+
+test("date filters across midnight", function()
+  local ws = fresh_ws()
+  for _, spec in ipairs({
+    { "--scheduled", "2027-01-01", "Scheduled task" },
+    { "--due", "2027-01-01", "Due task" },
+    { "--wait-until", "2027-01-01", "Deferred task" },
+  }) do
+    local rc, _, err = run({ "-w", ws, "--today", "2026-12-31", "add",
+                             "--state", "next", spec[1], spec[2], spec[3] })
+    eq(rc, 0, "add " .. spec[3] .. " (stderr: " .. err .. ")")
+  end
+
+  local rc, out = run({ "-w", ws, "list", "today", "--today", "2026-12-31", "--tsv" })
+  eq(rc, 0, "today 12-31 exit")
+  eq(out, "", "no tasks in today on 12-31")
+
+  rc, out = run({ "-w", ws, "list", "waiting", "--today", "2026-12-31", "--tsv" })
+  eq(rc, 0, "waiting 12-31 exit")
+  check(has(out, "Deferred task"), "deferred task waiting on 12-31")
+
+  rc, out = run({ "-w", ws, "list", "today", "--today", "2027-01-01", "--tsv" })
+  eq(rc, 0, "today 01-01 exit")
+  check(has(out, "Scheduled task") and has(out, "Due task") and
+        not has(out, "Deferred task"), "scheduled and due enter today, deferred does not")
+
+  rc, out = run({ "-w", ws, "list", "waiting", "--today", "2027-01-01", "--tsv" })
+  eq(rc, 0, "waiting 01-01 exit")
+  eq(out, "", "deferred task leaves waiting on its wait_until date")
+
+  -- list with no view defaults to today
+  rc, out = run({ "-w", ws, "list", "--today", "2027-01-01", "--tsv" })
+  eq(rc, 0, "default list exit")
+  check(has(out, "Scheduled task"), "list defaults to today")
+end)
+
+test("blocking resolution", function()
+  local ws = fresh_ws()
+  local rc, out, err = run({ "-w", ws, "--today", "2026-12-31", "add",
+                             "--state", "next", "Finish quote" })
+  eq(rc, 0, "add blocker (stderr: " .. err .. ")")
+  local a = out:gsub("\n$", "")
+  rc, out, err = run({ "-w", ws, "--today", "2026-12-31", "add",
+                       "--state", "next", "--blocked-by", a, "Send quote" })
+  eq(rc, 0, "add dependent (stderr: " .. err .. ")")
+  local b = out:gsub("\n$", "")
+
+  rc, out = run({ "-w", ws, "list", "waiting", "--today", "2026-12-31", "--tsv" })
+  eq(rc, 0, "waiting exit")
+  check(has(out, b) and has(out, "blocked"), "dependent is waiting with reason")
+
+  rc, out = run({ "-w", ws, "list", "next", "--today", "2026-12-31", "--tsv" })
+  eq(rc, 0, "next exit")
+  check(not has(out, b), "dependent excluded from next")
+
+  rc, out, err = run({ "-w", ws, "--today", "2026-12-31", "done", a })
+  eq(rc, 0, "done blocker exit (stderr: " .. err .. ")")
+  check(has(out, a .. " -> done") and has(out, b .. " -> unblocked"),
+        "done reports unblocked dependent")
+
+  rc, out = run({ "-w", ws, "list", "waiting", "--today", "2026-12-31", "--tsv" })
+  eq(rc, 0, "waiting after done exit")
+  check(not has(out, b), "dependent leaves waiting")
+
+  rc, out = run({ "-w", ws, "list", "next", "--today", "2026-12-31", "--tsv" })
+  eq(rc, 0, "next after done exit")
+  check(has(out, b), "dependent enters next")
+end)
+
+test("dependency cycle rejection", function()
+  local ws = fresh_ws()
+  local rc, out = run({ "-w", ws, "--today", "2026-12-31", "add", "--state", "next", "A" })
+  eq(rc, 0, "add A")
+  local a = out:gsub("\n$", "")
+  rc, out = run({ "-w", ws, "--today", "2026-12-31", "add", "--state", "next",
+                  "--blocked-by", a, "B" })
+  eq(rc, 0, "add B")
+  local b = out:gsub("\n$", "")
+  local before = read_file(path(ws, "tasks/" .. a .. ".md"))
+
+  rc, _, _ = run({ "-w", ws, "edit", a, "--add-blocker", b })
+  eq(rc, 1, "cycle edit exit")
+  eq(read_file(path(ws, "tasks/" .. a .. ".md")), before, "cycle leaves A unchanged")
+end)
+
+test("WIP advisory warning does not fail commands", function()
+  local ws = fresh_ws()
+  write_file(path(ws, "giza.conf"), "format: 1\ndefault_wip_limit: 1\nstale_days: 14\n")
+  for _, title in ipairs({ "First", "Second" }) do
+    local rc, _, err = run({ "-w", ws, "--today", "2026-12-31", "add",
+                             "--state", "doing", title })
+    eq(rc, 0, "add doing " .. title .. " exit")
+    if title == "Second" then
+      check(has(err, "advisory") and has(err, "WIP"), "add emits WIP advisory on stderr")
+    end
+  end
+  local rc, _, err = run({ "-w", ws, "list", "today", "--today", "2026-12-31", "--tsv" })
+  eq(rc, 0, "list over WIP exit")
+  check(has(err, "advisory"), "list emits WIP advisory")
+
+  rc, _, err = run({ "-w", ws, "check" })
+  eq(rc, 0, "check with advisory WIP alone exits 0")
+  check(has(err, "advisory"), "check emits WIP advisory")
+end)
+
+test("stale, search and TSV", function()
+  local ws = fresh_ws()
+  write_file(path(ws, "tasks/t-20261201-0001.md"),
+    "format: 1\nid: t-20261201-0001\ntitle: Draft quote\nstate: next\n" ..
+    "tags: client-a, ops\nwaiting_on: Sam\nresume_note: Draft in quotes/\n" ..
+    "created_at: 2026-12-01T00:00:00Z\nupdated_at: 2026-12-01T00:00:00Z\n---\n" ..
+    "Body mentions QUOTES verbatim.\n")
+
+  local rc, out = run({ "-w", ws, "list", "stale", "--today", "2026-12-31",
+                        "--stale-days", "10", "--tsv" })
+  eq(rc, 0, "stale exit")
+  check(has(out, "t-20261201-0001") and has(out, "\t30\t"), "stale task detected with age 30")
+
+  rc, out = run({ "-w", ws, "list", "stale", "--today", "2026-12-31",
+                  "--stale-days", "0", "--tsv" })
+  eq(rc, 0, "stale disabled exit")
+  eq(out, "", "stale_days=0 disables stale flagging")
+
+  rc, out = run({ "-w", ws, "list", "search", "quotes", "--today", "2026-12-31", "--tsv" })
+  eq(rc, 0, "search exit")
+  check(has(out, "t-20261201-0001"), "case-insensitive search hits body/resume_note")
+
+  rc, out = run({ "-w", ws, "list", "all", "--tag", "CLIENT-A",
+                  "--today", "2026-12-31", "--tsv" })
+  eq(rc, 0, "tag filter exit")
+  check(has(out, "t-20261201-0001"), "case-insensitive tag filter")
+
+  local first = out:match("^[^\n]*")
+  local _, tabs = first:gsub("\t", "")
+  eq(tabs + 1, 11, "all-view TSV field count (line: " .. tostring(first) .. ")")
+end)
+
+test("workspace validation and --clean-tmp", function()
+  local ws = fresh_ws()
+  write_file(path(ws, "tasks/t-20261230-0001.md"),
+    "format: 1\nid: t-20261230-0001\ntitle: Real task\nstate: next\n" ..
+    "blocked_by: t-20261230-9999\nproject: p-missing\n" ..
+    "created_at: 2026-12-30T00:00:00Z\nupdated_at: 2026-12-30T00:00:00Z\n---\nKeep me.\n")
+  write_file(path(ws, "tasks/t-20261230-0002.md.tmp.999"), "interrupted write\n")
+  write_file(path(ws, "tasks/t-20261230-0003.md"),
+    "format: 2\nid: t-20261230-0003\ntitle: Future format\nstate: next\n" ..
+    "created_at: 2026-12-30T00:00:00Z\nupdated_at: 2026-12-30T00:00:00Z\n---\nNewer.\n")
+
+  local rc, out, err = run({ "-w", ws, "check" })
+  eq(rc, 1, "check with structural issues exits 1")
+  check(has(out, "stray temporary file") and has(out, "broken blocked_by") and
+        has(out, "broken project link") and has(out, "read-only newer format"),
+        "check reports all planted issues (stdout: " .. out .. ", stderr: " .. err .. ")")
+
+  rc, _, _ = run({ "-w", ws, "edit", "t-20261230-0003", "--title", "Changed" })
+  eq(rc, 4, "edit on higher-format record exits 4")
+
+  rc, out = run({ "-w", ws, "check", "--clean-tmp" })
+  eq(rc, 1, "check --clean-tmp still reports other issues")
+  check(has(out, "Removed stray temp file tasks/t-20261230-0002.md.tmp.999"),
+        "--clean-tmp reports removal")
+  check(not exists(path(ws, "tasks/t-20261230-0002.md.tmp.999")), "stray tmp removed")
+  check(exists(path(ws, "tasks/t-20261230-0001.md")), "real task untouched")
+  check(not has(out, "stray temporary file"), "stray tmp no longer reported")
+end)
+
+test("zero-data-loss round-trip", function()
+  local ws = fresh_ws()
+  local body = "Line one.\n\nTrailing spaces   \n"
+  write_file(path(ws, "tasks/t-20261230-0001.md"),
+    "format: 1\nid: t-20261230-0001\ntitle: Keep details\nstate: inbox\n" ..
+    "x_keep: value\nx_owner: Fred\n" ..
+    "created_at: 2026-12-30T00:00:00Z\nupdated_at: 2026-12-30T00:00:00Z\n---\n" .. body)
+
+  local rc, _, err = run({ "-w", ws, "edit", "t-20261230-0001", "--state", "next" })
+  eq(rc, 0, "edit exit (stderr: " .. err .. ")")
+  local content = read_file(path(ws, "tasks/t-20261230-0001.md"))
+  check(has(content, "x_keep: value") and has(content, "x_owner: Fred"),
+        "unknown header fields survive edit")
+  check(has(content, body), "body whitespace survives edit")
+
+  rc, _, err = run({ "-w", ws, "done", "t-20261230-0001" })
+  eq(rc, 0, "done exit (stderr: " .. err .. ")")
+  content = read_file(path(ws, "tasks/t-20261230-0001.md"))
+  check(has(content, "x_keep: value") and has(content, "x_owner: Fred"),
+        "unknown header fields survive done")
+  check(has(content, body), "body whitespace survives done")
+end)
+
+cleanup()
+if failures > 0 then
+  io.stderr:write(string.format("%d CLI test failure(s)\n", failures))
+  os.exit(1)
+end
+print("CLI tests: all passed")

@@ -1,0 +1,163 @@
+#ifndef GIZA_QUERY_H
+#define GIZA_QUERY_H
+
+/* Pure query engine over GizaWorkspace (arch/data-model.md).
+ *
+ * Views are derived from records; nothing here writes or allocates a
+ * workspace. Depends only on giza_model.h and libtam (calendar math). */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "giza_model.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    GIZA_VIEW_INBOX = 0,
+    GIZA_VIEW_TODAY,
+    GIZA_VIEW_NEXT,
+    GIZA_VIEW_WAITING,
+    GIZA_VIEW_STALE,
+    GIZA_VIEW_SEARCH,
+    GIZA_VIEW_ALL
+} giza_view_t;
+
+/* Bitmask explaining why a task is effectively waiting. */
+typedef enum {
+    GIZA_WAIT_NONE        = 0,
+    GIZA_WAIT_STATE       = 1 << 0, /* explicit state == waiting */
+    GIZA_WAIT_DATE        = 1 << 1, /* wait_until > today */
+    GIZA_WAIT_BLOCKED     = 1 << 2, /* >= 1 open predecessor in blocked_by */
+    GIZA_WAIT_BROKEN_LINK = 1 << 3  /* >= 1 missing ID in blocked_by */
+} giza_wait_reason_t;
+
+typedef struct giza_wait_info {
+    unsigned        reasons;          /* bitmask of giza_wait_reason_t */
+    giza_str_list_t open_blockers;    /* IDs of open predecessor tasks */
+    giza_str_list_t missing_blockers; /* IDs not found in workspace */
+} giza_wait_info_t;
+
+typedef struct giza_task_row {
+    const giza_task_t    *task;   /* borrowed from workspace */
+    const giza_project_t *project;/* borrowed, or NULL */
+    int64_t               age_days;/* max(0, today - updated_at date), or -1 */
+    bool                  overdue;/* open && due != NULL && due < today */
+    bool                  due_today;/* open && due != NULL && due == today */
+    bool                  stale;  /* open && stale_days > 0 && age > stale_days */
+    giza_wait_info_t      wait;
+} giza_task_row_t;
+
+typedef struct giza_query_result {
+    giza_task_row_t *items;
+    size_t           len;
+    size_t           cap;
+} giza_query_result_t;
+
+typedef struct giza_query_filter {
+    const char *today;          /* required YYYY-MM-DD */
+    const char *project_ref;    /* optional project id or slug */
+    const char *tag;            /* optional exact tag (case-insensitive) */
+    bool        has_state;
+    giza_task_state_t state;    /* optional explicit state filter */
+    const char *search;         /* optional ASCII case-insensitive substring */
+    int         stale_days;     /* < 0 => use ws->stale_days; 0 => disable */
+    bool        include_closed; /* applies to SEARCH and ALL */
+} giza_query_filter_t;
+
+typedef struct giza_wip_status {
+    size_t count;
+    int    limit;               /* 0 = disabled */
+    bool   exceeded;            /* limit > 0 && count > (size_t)limit */
+} giza_wip_status_t;
+
+typedef struct giza_project_row {
+    const giza_project_t *project;
+    size_t                open_count;
+    size_t                doing_count;
+    size_t                next_count;
+    size_t                waiting_count;
+    size_t                done_count;
+    size_t                stale_count;
+    giza_wip_status_t     wip;
+} giza_project_row_t;
+
+typedef struct giza_project_list {
+    giza_project_row_t *items;
+    size_t              len;
+    size_t              cap;
+} giza_project_list_t;
+
+typedef enum {
+    GIZA_ISSUE_STRAY_TMP = 0,
+    GIZA_ISSUE_READ_ONLY_FORMAT,
+    GIZA_ISSUE_WARNING,
+    GIZA_ISSUE_CYCLE,
+    GIZA_ISSUE_BROKEN_BLOCKER,
+    GIZA_ISSUE_BROKEN_PROJECT,
+    GIZA_ISSUE_ARCHIVED_OPEN
+} giza_issue_kind_t;
+
+typedef struct giza_check_issue {
+    giza_issue_kind_t kind;
+    char             *subject;  /* file path or task/project ID */
+    char             *detail;   /* human-readable explanation */
+} giza_check_issue_t;
+
+typedef struct giza_check_report {
+    giza_check_issue_t *issues;
+    size_t              issues_len;
+    size_t              issues_cap;
+    giza_wip_status_t   overall_wip;
+    giza_project_list_t projects; /* for per-project WIP warnings */
+} giza_check_report_t;
+
+const char *giza_view_to_str(giza_view_t view);
+bool giza_view_from_str(const char *s, giza_view_t *out);
+const char *giza_issue_kind_to_str(giza_issue_kind_t kind);
+const char *giza_wait_reasons_to_str(unsigned reasons);
+
+/* Date and state helpers. */
+bool giza_task_is_open(const giza_task_t *task);
+giza_err_t giza_today_local(char buf[11]);
+giza_err_t giza_workspace_next_task_id(const giza_workspace_t *ws,
+                                       const char *date_ymd, char buf[32]);
+const giza_project_t *giza_workspace_resolve_project_const(
+    const giza_workspace_t *ws, const char *ref);
+
+/* Single-task derived status. */
+giza_err_t giza_task_eval_wait(const giza_workspace_t *ws,
+                               const giza_task_t *task, const char *today,
+                               giza_wait_info_t *out);
+void giza_wait_info_free(giza_wait_info_t *info);
+giza_err_t giza_query_eval_task(const giza_workspace_t *ws,
+                                const giza_task_t *task, const char *today,
+                                int stale_days, giza_task_row_t *out);
+void giza_task_row_free(giza_task_row_t *row);
+giza_err_t giza_find_unblocked_by(const giza_workspace_t *ws,
+                                  const char *completed_id, const char *today,
+                                  giza_str_list_t *out_ids);
+
+/* Queries. */
+giza_err_t giza_query_tasks(const giza_workspace_t *ws, giza_view_t view,
+                            const giza_query_filter_t *filter,
+                            giza_query_result_t *out);
+void giza_query_result_free(giza_query_result_t *res);
+giza_err_t giza_query_projects(const giza_workspace_t *ws, const char *today,
+                               int stale_days, giza_project_list_t *out);
+void giza_project_list_free(giza_project_list_t *list);
+giza_wip_status_t giza_query_wip(const giza_workspace_t *ws);
+
+/* Workspace integrity check. */
+giza_err_t giza_workspace_check(const giza_workspace_t *ws, const char *today,
+                                giza_check_report_t *out);
+void giza_check_report_free(giza_check_report_t *report);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* GIZA_QUERY_H */

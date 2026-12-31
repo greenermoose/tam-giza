@@ -1,0 +1,45 @@
+W5 QUERY ENGINE AND NON-INTERACTIVE CLI (0.1.1)
+
+Date: 2026-12-31
+AI harness: OpenCode 2.7.0
+AI model: Big Pickle
+
+GUIDANCE
+
+  Fred: "Do the next work slice of tam-giza."
+  Fred: "I accept your recommendations. make it so"
+  (Accepted edit, init, check --clean-tmp; list defaults to today;
+  check exits 0 for advisory WIP warnings alone and 1 for structural
+  issues.)
+
+DONE
+
+  - Implemented src/core/giza_query.{h,c}: pure query engine over
+    giza_workspace_t with Inbox, Today, Next, Waiting (state, date,
+    open blockers, broken links), Projects, Search, Stale/Aging,
+    deterministic ordering, ID generation, and workspace integrity
+    checks.
+  - Implemented src/cli.{h,c} and delegated src/main.c: init, add,
+    list, show, edit, done, check [--clean-tmp]; exit codes 0/1/2/3/4,
+    global -w/--workspace and --today, human and --tsv output, and
+    advisory WIP warnings on stderr.
+  - Extended Makefile with CLI objects, test_query, and the Lua 5.5
+    CLI test stage.
+  - Added tests/test_query.c (9 C unit test groups) and
+    tests/test_cli.lua (11 isolated CLI integration tests).
+  - Verified make clean && make, make test, make sanitize, TIMING=0
+    make test, MAKE_TIMER= make test, check-lua55.lua, idol-check,
+    idol-check --waits, and the sample-workspace smoke test.
+  - Bumped VERSION to 0.1.1 and updated ROADMAP.md, P02, P05, README,
+    WHATNOW, and the private blame ledger.
+
+FAILED
+
+  - First CLI harness run hit a stale build binary and an uninitialized
+    giza_project_list_t freed in cmd_show; both were fixed and caught
+    by the optimized and ASan/UBSan test runs.
+
+HANDOFF
+
+  0.1.1 is done on dev. Next is 0.1.2 in plans/P02-core-and-tui.md:
+  --tui on libtam-tui, keys/keybindings.md, and the trial dataset.

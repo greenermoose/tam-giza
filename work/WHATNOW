@@ -3,38 +3,36 @@ WHATNOW
 What tam-giza is doing now and what comes next. Read this first;
 revise it at the end of every session (work/README-work).
 
-Updated: 2026-12-30, with W4
+Updated: 2026-12-31, with W5
 
 STATE
 
-  Version 0.1.0 on dev. PH02 0.1.0 is done: Makefile (Tamlinux Make
-  standard), C17 core data model (src/core/giza_model.{h,c}), plain-
-  text parser/writer (src/core/giza_format.{h,c}), atomic workspace
-  storage with stray tmp and conflict detection
-  (src/core/giza_store.{h,c}), minimal src/main.c, playpen sample
-  workspace, and tests/test_core.c passing under normal and ASan/UBSan
-  builds.
+  Version 0.1.1 on dev. PH02 0.1.1 is done: pure query engine
+  (src/core/giza_query.{h,c}), non-interactive CLI
+  (src/cli.{h,c}, src/main.c), C17 query tests (tests/test_query.c),
+  Lua 5.5 CLI tests (tests/test_cli.lua), and documentation/records
+  (W5, P05, P02, ROADMAP.md, README). make test, make sanitize,
+  check-lua55.lua, and idol-check pass with zero warnings.
 
 NEXT
 
-  1. Implement PH02 0.1.1 per plans/P02-core-and-tui.md:
-     - Pure query engine over giza_workspace_t: Inbox, Today, Next,
-       Waiting (with explicit date, waiting_on, or blocking predecessor
-       reasons), Project list, Search, aging/stale list, and advisory
-       WIP count.
-     - Non-interactive CLI subcommands (tam-giza add, list, show, done,
-       check) with stable exit codes and predictable output.
-     - CLI integration tests in Lua 5.5 (tests/test_cli.lua) exercising
-       capture, clarify/refile, date filters across midnight, blocking
-       resolution, and workspace validation.
+  1. Implement PH02 0.1.2 per plans/P02-core-and-tui.md:
+     - src/tui/ built on libtam-tui (--tui), views for Inbox, Today,
+       Next, Waiting, Projects, Task detail/notes, Search/Stale.
+     - Full keybindings in keys/keybindings.md passing
+       tam-idol/tools/check-keys.lua.
+     - Interactive capture, clarify/refile, state transitions, resume
+       note editing, advisory WIP warning, and conflict prompt.
+     - End-to-end trial on the shared trial dataset from
+       arch/requirements.md; Fred tries it and accepts 0.1.2.
 
 WAITING FOR FRED
 
-  Nothing. (Interactive --tui trial happens at 0.1.2.)
+  Fred to try the 0.1.1 CLI on a real workspace before 0.1.2.
 
 WATCH OUT
 
   No external libraries beyond C17, libtam (with libtam-tui), and
   tam-atom, all linked statically. Scripts and CLI tests use Lua 5.5,
   never Python. Inclusion in a Tamlinux candidate takes Fred's
-  "Include".
+  "Include"; --tui is interactive and needs his approval to ship.

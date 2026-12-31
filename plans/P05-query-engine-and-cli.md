@@ -1,6 +1,6 @@
 # P05: Query engine and CLI (0.1.1)
 
-- **Status:** not started (draft plan awaiting Fred's approval)
+- **Status:** done (2026-12-31; Fred accepted all three CLI additions and the defaults below)
 - **Phase:** PH02 (supporting plan for [P02-core-and-tui.md](P02-core-and-tui.md), milestone `0.1.1`)
 
 ## Goal
@@ -14,27 +14,23 @@ Implement milestone **0.1.1** of `tam-giza` (`plans/P02-core-and-tui.md`):
 
 No new dependencies: C17 standard library and static `libtam` (reusing `tam_time.h`, `tam_path_*`, `tam_str_*`, `tam_size_*`, `tam_reallocarray`) only. Scripts/tests use Lua 5.5 (`#!/usr/bin/env lua5.5`).
 
-## User Review Required
+## Decisions (2026-12-31)
 
-> [!IMPORTANT]
-> **Three small CLI additions beyond the five listed in P02 (`add`, `list`, `show`, `done`, `check`)**:
-> 1. **`tam-giza edit <id> [options]`**: P02 requires `tests/test_cli.lua` to exercise *clarify/refile*, and `arch/requirements.md` describes clarifying inbox items into projects with tags, dates, and blockers. Without `edit`, the CLI can only capture and complete tasks unless callers hand-edit `.md` files.
-> 2. **`tam-giza init`**: Thin wrapper around `giza_workspace_create()` so tests and new users can initialize a workspace without hand-creating `giza.conf`, `projects/`, and `tasks/`.
-> 3. **`tam-giza check --clean-tmp`**: `arch/file-format.md` explicitly states stray `*.tmp.*` files "can be inspected or cleaned with `tam-giza check`". Cleaning only deletes verified regular files inside the workspace root (`tam_path_is_safe_rel` + `tam_path_join_under` + `lstat` regular-file check).
->
-> Please confirm if you want all three included, or if any should be dropped.
+Fred accepted all three CLI additions beyond the five in P02:
+1. **`tam-giza edit <id> [options]`**: P02 requires `tests/test_cli.lua` to exercise *clarify/refile*, and `arch/requirements.md` describes clarifying inbox items into projects with tags, dates, and blockers. Without `edit`, the CLI can only capture and complete tasks unless callers hand-edit `.md` files.
+2. **`tam-giza init`**: Thin wrapper around `giza_workspace_create()` so tests and new users can initialize a workspace without hand-creating `giza.conf`, `projects/`, and `tasks/`.
+3. **`tam-giza check --clean-tmp`**: `arch/file-format.md` explicitly states stray `*.tmp.*` files "can be inspected or cleaned with `tam-giza check`". Cleaning only deletes verified regular files inside the workspace root (`tam_path_is_safe_rel` + `tam_path_join_under` + `lstat` regular-file check).
 
-> [!NOTE]
-> **Default workspace path & date override**:
-> - Workspace resolution order: `--workspace <dir>` / `-w <dir>` → `$TAM_GIZA_DIR` → `$XDG_DATA_HOME/tam-giza` → `$HOME/.local/share/tam-giza`.
-> - Current date ("today") defaults to the local civil date (`tam_instant_now` + `tam_instant_to_local`), overridable via `--today YYYY-MM-DD` (used for deterministic midnight-boundary tests).
-> - Aging (`updated_at` vs `today`) parses the UTC civil date of `updated_at` via `tam_rfc3339_parse` and computes `tam_date_diff_days(today, updated_date, &age_days)` (clamped to `>= 0`). This keeps aging deterministic across timezones and midnight boundaries.
+Fred also accepted the plan's defaults: `list` defaults to `today`;
+`tam-giza check` exits `0` when only advisory WIP warnings are present
+and `1` only for structural issues (stray tmp files, cycles, broken
+links, read-only higher-format records, loader warnings, open archived
+tasks).
 
-## Open points
-
-- Confirm inclusion of `edit`, `init`, and `check --clean-tmp`.
-- Should `list` default to `today` when no view is given? *(Plan assumes yes.)*
-- Should `tam-giza check` exit `0` when only advisory WIP warnings are present, and `1` only for structural issues (stray tmp files, cycles, broken links, read-only higher-format records, loader warnings, open archived tasks)? *(Plan assumes yes.)*
+**Default workspace path & date override**:
+- Workspace resolution order: `--workspace <dir>` / `-w <dir>` → `$TAM_GIZA_DIR` → `$XDG_DATA_HOME/tam-giza` → `$HOME/.local/share/tam-giza`.
+- Current date ("today") defaults to the local civil date (`tam_instant_now` + `tam_instant_to_local`), overridable via `--today YYYY-MM-DD` (used for deterministic midnight-boundary tests).
+- Aging (`updated_at` vs `today`) parses the UTC civil date of `updated_at` via `tam_rfc3339_parse` and computes `tam_date_diff_days(today, updated_date, &age_days)` (clamped to `>= 0`). This keeps aging deterministic across timezones and midnight boundaries.
 
 ## Proposed Changes
 

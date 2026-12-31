@@ -1,6 +1,6 @@
 # P02: Core and text mode
 
-- **Status:** in progress (0.1.0 done 2026-12-30; next 0.1.1)
+- **Status:** in progress (0.1.0 done 2026-12-30, 0.1.1 done 2026-12-31; next 0.1.2)
 - **Phase:** PH02
 
 ## Goal
@@ -34,9 +34,9 @@ daily workflow from [arch/requirements.md](../arch/requirements.md).
   (showing explicit date, `waiting_on`, or blocking predecessor
   reasons), Project list, Search, aging/stale list, and advisory WIP
   count.
-- Non-interactive CLI subcommands (`tam-giza add`, `list`, `show`,
-  `done`, `check`) with stable exit codes and predictable output for
-  scripting and local agents.
+- Non-interactive CLI subcommands (`tam-giza init`, `add`, `list`,
+  `show`, `edit`, `done`, `check [--clean-tmp]`) with stable exit
+  codes and predictable output for scripting and local agents.
 - CLI integration tests in Lua 5.5 (`tests/test_cli.lua`) exercising
   capture, clarify/refile, date filters across midnight, blocking
   resolution, and workspace validation.

@@ -1,0 +1,1422 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <tam.h>
+
+#include "cli.h"
+#include "giza_format.h"
+#include "giza_model.h"
+#include "giza_query.h"
+#include "giza_store.h"
+
+#define EXIT_OK      0
+#define EXIT_FAIL    1
+#define EXIT_USAGE   2
+#define EXIT_CONFLICT 3
+#define EXIT_FORMAT  4
+
+typedef struct {
+    const char *workspace;
+    const char *today;
+    bool        help;
+    bool        version;
+} cli_globals_t;
+
+static void print_usage(FILE *out) {
+    fprintf(out,
+        "tam-giza - project management for Tamlinux\n"
+        "\n"
+        "Usage:\n"
+        "  tam-giza [global options] <command> [options]\n"
+        "\n"
+        "Global options:\n"
+        "  -w, --workspace <dir>   workspace root (or $TAM_GIZA_DIR)\n"
+        "      --today <YYYY-MM-DD> override today's civil date\n"
+        "  -h, --help              show this help\n"
+        "  -V, --version           print version\n"
+        "\n"
+        "Commands:\n"
+        "  init                                create a new workspace\n"
+        "  add [options] <title>               capture a task\n"
+        "  list [view] [options]               view: inbox, today (default),\n"
+        "                                      next, waiting, projects, stale,\n"
+        "                                      search <query>, all\n"
+        "  show <id>                           show a task or project\n"
+        "  edit <id> [options]                 change a task\n"
+        "  done <id> [--cancel]                complete (or cancel) a task\n"
+        "  check [--clean-tmp]                 check workspace integrity\n"
+        "\n"
+        "Run 'tam-giza <command> --help' for command options.\n");
+}
+
+static void print_subcommand_usage(FILE *out, const char *cmd) {
+    if (strcmp(cmd, "add") == 0) {
+        fprintf(out,
+            "Usage: tam-giza add [options] <title>\n"
+            "  --id <id> --state <state> --project <id|slug>\n"
+            "  --priority <none|low|medium|high>\n"
+            "  --scheduled <date> --due <date> --wait-until <date>\n"
+            "  --waiting-on <text> --tag <tag> --blocked-by <id>\n"
+            "  --resume-note <text> --visibility <private|client>\n"
+            "  --billable --body <text> -- <title>\n");
+    } else if (strcmp(cmd, "list") == 0) {
+        fprintf(out,
+            "Usage: tam-giza list [view] [options]\n"
+            "  --project <id|slug> --tag <tag> --state <state>\n"
+            "  --stale-days <N> --include-closed --tsv\n");
+    } else if (strcmp(cmd, "show") == 0) {
+        fprintf(out, "Usage: tam-giza show <id>\n");
+    } else if (strcmp(cmd, "edit") == 0) {
+        fprintf(out,
+            "Usage: tam-giza edit <id> [options]\n"
+            "  --title <text> --state <state> --project <id|slug|none>\n"
+            "  --priority <p> --scheduled <date|none> --due <date|none>\n"
+            "  --wait-until <date|none> --waiting-on <text>\n"
+            "  --resume-note <text> --add-tag <tag> --remove-tag <tag>\n"
+            "  --add-blocker <id> --remove-blocker <id>\n"
+            "  --visibility <private|client> --billable <true|false>\n"
+            "  --body <text>\n");
+    } else if (strcmp(cmd, "done") == 0) {
+        fprintf(out, "Usage: tam-giza done <id> [--cancel]\n");
+    } else if (strcmp(cmd, "check") == 0) {
+        fprintf(out, "Usage: tam-giza check [--clean-tmp]\n");
+    } else if (strcmp(cmd, "init") == 0) {
+        fprintf(out, "Usage: tam-giza init\n");
+    } else {
+        print_usage(out);
+    }
+}
+
+static int err_exit(giza_err_t err, const char *what) {
+    int code;
+    if (err == GIZA_ERR_CONFLICT) {
+        code = EXIT_CONFLICT;
+    } else if (err == GIZA_ERR_UNSUPPORTED_FORMAT) {
+        code = EXIT_FORMAT;
+    } else {
+        code = EXIT_FAIL;
+    }
+    fprintf(stderr, "tam-giza: %s: %s\n", what, giza_err_str(err));
+    return code;
+}
+
+static bool is_global_value_opt(const char *arg) {
+    return strcmp(arg, "-w") == 0 || strcmp(arg, "--workspace") == 0 ||
+           strcmp(arg, "--today") == 0;
+}
+
+/* Extract global options from anywhere in argv, preserving the rest in order.
+ * Stops global extraction after "--" so option-like title text is safe. */
+static int split_globals(int argc, char **argv, cli_globals_t *g,
+                         char ***out_argv, int *out_argc) {
+    int n = 0;
+    char **rest = calloc((size_t)(argc > 0 ? argc : 1), sizeof *rest);
+    bool after_dd = false;
+
+    if (rest == NULL) {
+        return EXIT_FAIL;
+    }
+    rest[0] = argv[0];
+    n = 1;
+    for (int i = 1; i < argc; i++) {
+        const char *arg = argv[i];
+        if (!after_dd && strcmp(arg, "--") == 0) {
+            after_dd = true;
+            rest[n++] = argv[i];
+            continue;
+        }
+        if (!after_dd && is_global_value_opt(arg)) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "tam-giza: %s needs a value\n", arg);
+                free(rest);
+                return EXIT_USAGE;
+            }
+            if (strcmp(arg, "--today") == 0) {
+                g->today = argv[++i];
+            } else {
+                g->workspace = argv[++i];
+            }
+            continue;
+        }
+        if (!after_dd && (strcmp(arg, "-h") == 0 ||
+                          strcmp(arg, "--help") == 0)) {
+            g->help = true;
+            continue;
+        }
+        if (!after_dd && (strcmp(arg, "-V") == 0 ||
+                          strcmp(arg, "--version") == 0)) {
+            g->version = true;
+            continue;
+        }
+        rest[n++] = argv[i];
+    }
+    *out_argv = rest;
+    *out_argc = n;
+    return EXIT_OK;
+}
+
+static char *resolve_workspace(const cli_globals_t *g) {
+    const char *xdg;
+    const char *home;
+    char *buf;
+
+    if (g->workspace != NULL && g->workspace[0] != '\0') {
+        return strdup(g->workspace);
+    }
+    const char *env = getenv("TAM_GIZA_DIR");
+    if (env != NULL && env[0] != '\0') {
+        return strdup(env);
+    }
+    xdg = getenv("XDG_DATA_HOME");
+    if (xdg != NULL && xdg[0] != '\0' && xdg[0] == '/') {
+        return tam_path_join(xdg, "tam-giza");
+    }
+    home = getenv("HOME");
+    if (home == NULL || home[0] == '\0') {
+        return NULL;
+    }
+    buf = tam_path_join(home, ".local");
+    if (buf == NULL) {
+        return NULL;
+    }
+    char *buf2 = tam_path_join(buf, "share");
+    free(buf);
+    if (buf2 == NULL) {
+        return NULL;
+    }
+    char *buf3 = tam_path_join(buf2, "tam-giza");
+    free(buf2);
+    return buf3;
+}
+
+static int take_value(int argc, char **argv, size_t *i, const char *opt,
+                      const char **val) {
+    if (*i + 1 >= (size_t)argc) {
+        fprintf(stderr, "tam-giza: %s needs a value\n", opt);
+        return EXIT_USAGE;
+    }
+    *val = argv[++(*i)];
+    return EXIT_OK;
+}
+
+static bool require_today(const cli_globals_t *g, char buf[11]) {
+    if (g->today != NULL) {
+        if (!giza_valid_date(g->today)) {
+            fprintf(stderr, "tam-giza: invalid date '%s' (expected YYYY-MM-DD)\n",
+                    g->today);
+            return false;
+        }
+        memcpy(buf, g->today, 11);
+        return true;
+    }
+    return giza_today_local(buf) == GIZA_OK;
+}
+
+static int load_workspace(const cli_globals_t *g, giza_workspace_t *ws,
+                          char **out_path, char today[11]) {
+    char *path = resolve_workspace(g);
+    struct stat st;
+    char *conf;
+    giza_parse_err_t perr;
+    giza_err_t err;
+
+    if (path == NULL) {
+        fprintf(stderr, "tam-giza: cannot resolve workspace path\n");
+        return EXIT_FAIL;
+    }
+    conf = tam_path_join(path, "giza.conf");
+    if (conf == NULL) {
+        free(path);
+        return EXIT_FAIL;
+    }
+    if (stat(conf, &st) != 0) {
+        fprintf(stderr, "tam-giza: workspace not initialized at %s "
+                        "(run 'tam-giza init')\n", path);
+        free(conf);
+        free(path);
+        return EXIT_FAIL;
+    }
+    free(conf);
+    giza_workspace_init(ws);
+    memset(&perr, 0, sizeof perr);
+    err = giza_workspace_load(path, ws, &perr);
+    if (err != GIZA_OK) {
+        if (perr.message[0] != '\0') {
+            fprintf(stderr, "tam-giza: %s: %s (line %zu)\n", path,
+                    perr.message, perr.line);
+        }
+        giza_workspace_free(ws);
+        free(path);
+        return err_exit(err, "load workspace");
+    }
+    if (!require_today(g, today)) {
+        giza_workspace_free(ws);
+        free(path);
+        return EXIT_USAGE;
+    }
+    *out_path = path;
+    return EXIT_OK;
+}
+
+static void warn_wip(const giza_workspace_t *ws,
+                     const giza_project_t *project) {
+    giza_wip_status_t overall = giza_query_wip(ws);
+
+    if (overall.exceeded) {
+        fprintf(stderr,
+                "tam-giza: advisory: %zu doing tasks exceed WIP limit %d\n",
+                overall.count, overall.limit);
+    }
+    if (project != NULL && project->wip_limit > 0) {
+        size_t doing = 0;
+        for (size_t i = 0; i < ws->tasks_len; i++) {
+            if (ws->tasks[i].state == GIZA_TASK_DOING &&
+                ws->tasks[i].project_id != NULL &&
+                strcmp(ws->tasks[i].project_id, project->id) == 0) {
+                doing++;
+            }
+        }
+        if (doing > (size_t)project->wip_limit) {
+            fprintf(stderr,
+                    "tam-giza: advisory: project %s has %zu doing tasks "
+                    "(WIP limit %d)\n",
+                    project->slug, doing, project->wip_limit);
+        }
+    }
+}
+
+static char *join_words(int argc, char **argv, int start) {
+    size_t total = 1;
+    char *out;
+
+    for (int i = start; i < argc; i++) {
+        total += strlen(argv[i]) + (i > start ? 1u : 0u);
+    }
+    out = malloc(total);
+    if (out == NULL) {
+        return NULL;
+    }
+    out[0] = '\0';
+    for (int i = start; i < argc; i++) {
+        if (i > start) {
+            strcat(out, " ");
+        }
+        strcat(out, argv[i]);
+    }
+    return out;
+}
+
+static char *tsv_sanitize(const char *s) {
+    char *out;
+    size_t len;
+
+    if (s == NULL || s[0] == '\0') {
+        return strdup("");
+    }
+    len = strlen(s);
+    out = malloc(len + 1);
+    if (out == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < len; i++) {
+        char c = s[i];
+        out[i] = (c == '\t' || c == '\n' || c == '\r' || c == '\v' ||
+                  c == '\f') ? ' ' : c;
+    }
+    out[len] = '\0';
+    return out;
+}
+
+static bool parse_date_opt(const char *opt, const char *val) {
+    if (val == NULL || (!giza_valid_date(val) &&
+                        !(strcmp(val, "none") == 0))) {
+        fprintf(stderr, "tam-giza: %s: invalid date '%s'\n", opt,
+                val ? val : "");
+        return false;
+    }
+    return true;
+}
+
+/* ------------------------------- init ---------------------------------- */
+
+static int cmd_init(int argc, char **argv, const cli_globals_t *g) {
+    char *path;
+    giza_workspace_t ws;
+    struct stat st;
+    char *conf;
+    giza_err_t err;
+
+    (void)argc;
+    (void)argv;
+    path = resolve_workspace(g);
+    if (path == NULL) {
+        fprintf(stderr, "tam-giza: cannot resolve workspace path\n");
+        return EXIT_FAIL;
+    }
+    conf = tam_path_join(path, "giza.conf");
+    if (conf == NULL) {
+        free(path);
+        return EXIT_FAIL;
+    }
+    if (stat(conf, &st) == 0) {
+        fprintf(stderr, "tam-giza: workspace already initialized at %s\n", path);
+        free(conf);
+        free(path);
+        return EXIT_FAIL;
+    }
+    free(conf);
+    giza_workspace_init(&ws);
+    err = giza_workspace_create(path, &ws);
+    giza_workspace_free(&ws);
+    if (err != GIZA_OK) {
+        int code = err_exit(err, "create workspace");
+        free(path);
+        return code;
+    }
+    printf("Initialized workspace %s\n", path);
+    free(path);
+    return EXIT_OK;
+}
+
+/* ------------------------------- add ----------------------------------- */
+
+static int cmd_add(int argc, char **argv, const cli_globals_t *g) {
+    giza_workspace_t ws;
+    giza_task_t task;
+    giza_query_filter_t filter;
+    giza_query_result_t res;
+    char *path = NULL;
+    char today[11];
+    char now[21];
+    char idbuf[32];
+    const char *title = NULL;
+    const char *id_arg = NULL;
+    const char *state_arg = NULL;
+    const char *project_arg = NULL;
+    const char *prio_arg = NULL;
+    const char *scheduled = NULL;
+    const char *due = NULL;
+    const char *wait_until = NULL;
+    const char *waiting_on = NULL;
+    const char *resume_note = NULL;
+    const char *vis_arg = NULL;
+    const char *body = NULL;
+    bool billable = false;
+    bool after_dd = false;
+    int arg_start = 1;
+    giza_err_t err;
+    int code = EXIT_OK;
+    size_t i;
+
+    if (argc > arg_start && strcmp(argv[arg_start], "--help") == 0) {
+        print_subcommand_usage(stdout, "add");
+        return EXIT_OK;
+    }
+    code = load_workspace(g, &ws, &path, today);
+    if (code != EXIT_OK) {
+        return code;
+    }
+    giza_task_init(&task);
+
+    for (i = (size_t)arg_start; i < (size_t)argc; i++) {
+        const char *arg = argv[i];
+        const char *val;
+        if (!after_dd && strcmp(arg, "--") == 0) {
+            after_dd = true;
+            continue;
+        }
+        if (after_dd || arg[0] != '-') {
+            title = join_words(argc, argv, (int)i);
+            if (title == NULL) {
+                code = EXIT_FAIL;
+                goto out;
+            }
+            break;
+        }
+        if (strcmp(arg, "--billable") == 0) {
+            billable = true;
+        } else if (strcmp(arg, "--id") == 0) {
+            code = take_value(argc, argv, &i, arg, &id_arg);
+            if (code != EXIT_OK) goto out;
+        } else if (strcmp(arg, "--state") == 0) {
+            code = take_value(argc, argv, &i, arg, &state_arg);
+            if (code != EXIT_OK) goto out;
+        } else if (strcmp(arg, "--project") == 0) {
+            code = take_value(argc, argv, &i, arg, &project_arg);
+            if (code != EXIT_OK) goto out;
+        } else if (strcmp(arg, "--priority") == 0) {
+            code = take_value(argc, argv, &i, arg, &prio_arg);
+            if (code != EXIT_OK) goto out;
+        } else if (strcmp(arg, "--scheduled") == 0) {
+            code = take_value(argc, argv, &i, arg, &scheduled);
+            if (code != EXIT_OK) goto out;
+        } else if (strcmp(arg, "--due") == 0) {
+            code = take_value(argc, argv, &i, arg, &due);
+            if (code != EXIT_OK) goto out;
+        } else if (strcmp(arg, "--wait-until") == 0) {
+            code = take_value(argc, argv, &i, arg, &wait_until);
+            if (code != EXIT_OK) goto out;
+        } else if (strcmp(arg, "--waiting-on") == 0) {
+            code = take_value(argc, argv, &i, arg, &waiting_on);
+            if (code != EXIT_OK) goto out;
+        } else if (strcmp(arg, "--resume-note") == 0) {
+            code = take_value(argc, argv, &i, arg, &resume_note);
+            if (code != EXIT_OK) goto out;
+        } else if (strcmp(arg, "--visibility") == 0) {
+            code = take_value(argc, argv, &i, arg, &vis_arg);
+            if (code != EXIT_OK) goto out;
+        } else if (strcmp(arg, "--body") == 0) {
+            code = take_value(argc, argv, &i, arg, &body);
+            if (code != EXIT_OK) goto out;
+        } else if (strcmp(arg, "--tag") == 0) {
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            err = giza_str_list_push(&task.tags, val, strlen(val));
+            if (err != GIZA_OK) { code = err_exit(err, "add tag"); goto out; }
+        } else if (strcmp(arg, "--blocked-by") == 0) {
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            err = giza_str_list_push(&task.blocked_by, val, strlen(val));
+            if (err != GIZA_OK) { code = err_exit(err, "add blocker"); goto out; }
+        } else {
+            fprintf(stderr, "tam-giza: unknown option '%s'\n", arg);
+            code = EXIT_USAGE;
+            goto out;
+        }
+    }
+    if (title == NULL || title[0] == '\0') {
+        fprintf(stderr, "tam-giza: add needs a title\n");
+        code = EXIT_USAGE;
+        goto out;
+    }
+    if (scheduled != NULL && !giza_valid_date(scheduled)) {
+        fprintf(stderr, "tam-giza: --scheduled: invalid date '%s'\n", scheduled);
+        code = EXIT_USAGE; goto out;
+    }
+    if (due != NULL && !giza_valid_date(due)) {
+        fprintf(stderr, "tam-giza: --due: invalid date '%s'\n", due);
+        code = EXIT_USAGE; goto out;
+    }
+    if (wait_until != NULL && !giza_valid_date(wait_until)) {
+        fprintf(stderr, "tam-giza: --wait-until: invalid date '%s'\n", wait_until);
+        code = EXIT_USAGE; goto out;
+    }
+    if (giza_now_utc(now) != GIZA_OK) {
+        fprintf(stderr, "tam-giza: cannot read current time\n");
+        code = EXIT_FAIL; goto out;
+    }
+    if (id_arg != NULL) {
+        if (!giza_valid_id(id_arg)) {
+            fprintf(stderr, "tam-giza: invalid task ID '%s'\n", id_arg);
+            code = EXIT_USAGE; goto out;
+        }
+        snprintf(idbuf, sizeof idbuf, "%s", id_arg);
+    } else {
+        err = giza_workspace_next_task_id(&ws, today, idbuf);
+        if (err != GIZA_OK) { code = err_exit(err, "generate task ID"); goto out; }
+    }
+    if (giza_workspace_find_task(&ws, idbuf) != NULL) {
+        fprintf(stderr, "tam-giza: duplicate task ID '%s'\n", idbuf);
+        code = EXIT_FAIL; goto out;
+    }
+    err = giza_set_str(&task.id, idbuf);
+    if (err != GIZA_OK) { code = err_exit(err, "set id"); goto out; }
+    err = giza_set_str(&task.title, title);
+    if (err != GIZA_OK) { code = err_exit(err, "set title"); goto out; }
+    task.state = GIZA_TASK_INBOX;
+    if (state_arg != NULL) {
+        if (!giza_task_state_from_str(state_arg, &task.state)) {
+            fprintf(stderr, "tam-giza: invalid state '%s'\n", state_arg);
+            code = EXIT_USAGE; goto out;
+        }
+    }
+    if (project_arg != NULL) {
+        const giza_project_t *p =
+            giza_workspace_resolve_project_const(&ws, project_arg);
+        if (p == NULL) {
+            fprintf(stderr, "tam-giza: project '%s' not found\n", project_arg);
+            code = EXIT_FAIL; goto out;
+        }
+        err = giza_set_str(&task.project_id, p->id);
+        if (err != GIZA_OK) { code = err_exit(err, "set project"); goto out; }
+    }
+    if (prio_arg != NULL) {
+        if (!giza_priority_from_str(prio_arg, &task.priority)) {
+            fprintf(stderr, "tam-giza: invalid priority '%s'\n", prio_arg);
+            code = EXIT_USAGE; goto out;
+        }
+    }
+    err = giza_set_str(&task.scheduled, scheduled);
+    if (err == GIZA_OK) err = giza_set_str(&task.due, due);
+    if (err == GIZA_OK) err = giza_set_str(&task.wait_until, wait_until);
+    if (err == GIZA_OK) err = giza_set_str(&task.waiting_on, waiting_on);
+    if (err == GIZA_OK) err = giza_set_str(&task.resume_note, resume_note);
+    if (err == GIZA_OK) err = giza_set_str(&task.body, body);
+    if (err != GIZA_OK) { code = err_exit(err, "set field"); goto out; }
+    task.billable = billable;
+    if (vis_arg != NULL) {
+        if (!giza_visibility_from_str(vis_arg, &task.visibility)) {
+            fprintf(stderr, "tam-giza: invalid visibility '%s'\n", vis_arg);
+            code = EXIT_USAGE; goto out;
+        }
+    }
+    for (i = 0; i < task.blocked_by.len; i++) {
+        err = giza_task_add_blocked_by(&ws, &task, task.blocked_by.items[i]);
+        if (err != GIZA_OK) {
+            code = err_exit(err, "add blocked_by");
+            goto out;
+        }
+    }
+    err = giza_set_str(&task.created_at, now);
+    if (err == GIZA_OK) err = giza_set_str(&task.updated_at, now);
+    if (err != GIZA_OK) { code = err_exit(err, "set timestamp"); goto out; }
+    if (task.state == GIZA_TASK_DONE || task.state == GIZA_TASK_CANCELLED) {
+        err = giza_set_str(&task.completed_at, now);
+        if (err != GIZA_OK) { code = err_exit(err, "set completed_at"); goto out; }
+    }
+    err = giza_workspace_add_task(&ws, &task, NULL);
+    if (err != GIZA_OK) { code = err_exit(err, "add task"); goto out; }
+    err = giza_save_task(&ws, giza_workspace_find_task(&ws, idbuf), false);
+    if (err != GIZA_OK) { code = err_exit(err, "save task"); goto out; }
+
+    printf("%s\n", idbuf);
+    memset(&filter, 0, sizeof filter);
+    filter.today = today;
+    filter.stale_days = -1;
+    filter.has_state = true;
+    filter.state = GIZA_TASK_DOING;
+    if (giza_query_tasks(&ws, GIZA_VIEW_ALL, &filter, &res) == GIZA_OK) {
+        if (res.len > (size_t)ws.default_wip_limit &&
+            ws.default_wip_limit > 0) {
+            warn_wip(&ws, NULL);
+        }
+        giza_query_result_free(&res);
+    }
+
+out:
+    giza_task_free(&task);
+    free((void *)title);
+    giza_workspace_free(&ws);
+    free(path);
+    return code;
+}
+
+/* ------------------------------- list ---------------------------------- */
+
+static void print_wait_metadata(const giza_workspace_t *ws,
+                                const giza_wait_info_t *wait) {
+    if (wait->reasons & GIZA_WAIT_STATE) {
+        printf(" state:waiting");
+    }
+    if (wait->reasons & GIZA_WAIT_DATE) {
+        /* Date is printed from the task itself below. */
+    }
+    for (size_t j = 0; j < wait->open_blockers.len; j++) {
+        const char *bid = wait->open_blockers.items[j];
+        const giza_task_t *pred = giza_workspace_find_task_const(ws, bid);
+        printf(" blocked_by:%s(%s)", bid,
+               pred && pred->title ? pred->title : "(missing)");
+    }
+    for (size_t j = 0; j < wait->missing_blockers.len; j++) {
+        printf(" blocked_by:%s(missing)", wait->missing_blockers.items[j]);
+    }
+}
+
+static void print_task_human(const giza_workspace_t *ws,
+                             const giza_task_row_t *row, size_t num) {
+    const giza_task_t *t = row->task;
+
+    printf("%zu  %-16s %-9s %-18s", num, t->id,
+           giza_task_state_to_str(t->state),
+           row->project ? row->project->slug : "-");
+    printf("  [");
+    if (t->due != NULL && t->due[0] != '\0') {
+        printf(" due:%s%s", t->due, row->overdue ? "!" : "");
+    }
+    if (t->scheduled != NULL && t->scheduled[0] != '\0') {
+        printf(" sched:%s", t->scheduled);
+    }
+    if (t->wait_until != NULL && t->wait_until[0] != '\0') {
+        printf(" wait:%s", t->wait_until);
+    }
+    if (t->waiting_on != NULL && t->waiting_on[0] != '\0') {
+        printf(" waiting_on:%s", t->waiting_on);
+    }
+    print_wait_metadata(ws, &row->wait);
+    if (row->age_days >= 0) {
+        printf(" age:%lldd", (long long)row->age_days);
+    }
+    if (row->stale) {
+        printf(" stale");
+    }
+    if (t->resume_note != NULL && t->resume_note[0] != '\0') {
+        printf(" resume:%s", t->resume_note);
+    }
+    printf("]  %s\n", t->title ? t->title : "");
+}
+
+static void print_task_tsv(const giza_task_row_t *row, size_t num) {
+    const giza_task_t *t = row->task;
+    char *title = tsv_sanitize(t->title);
+    char *reasons = tsv_sanitize(giza_wait_reasons_to_str(row->wait.reasons));
+
+    printf("%zu\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%lld\t%s\t%s\n",
+           num, t->id, giza_task_state_to_str(t->state),
+           row->project ? row->project->slug : "",
+           giza_priority_to_str(t->priority),
+           t->scheduled ? t->scheduled : "",
+           t->due ? t->due : "",
+           t->wait_until ? t->wait_until : "",
+           (long long)row->age_days,
+           reasons ? reasons : "",
+           title ? title : "");
+    free(title);
+    free(reasons);
+}
+
+static void print_project_human(const giza_project_row_t *row, size_t num) {
+    const giza_project_t *p = row->project;
+    printf("%zu  %-16s %-18s %-9s  open:%zu doing:%zu next:%zu "
+           "waiting:%zu done:%zu stale:%zu wip:%d  %s\n",
+           num, p->id, p->slug, giza_project_status_to_str(p->status),
+           row->open_count, row->doing_count, row->next_count,
+           row->waiting_count, row->done_count, row->stale_count,
+           row->wip.limit, p->name ? p->name : "");
+}
+
+static void print_project_tsv(const giza_project_row_t *row, size_t num) {
+    const giza_project_t *p = row->project;
+    char *name = tsv_sanitize(p->name);
+    printf("%zu\t%s\t%s\t%s\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%d\t%s\n",
+           num, p->id, p->slug, giza_project_status_to_str(p->status),
+           row->open_count, row->doing_count, row->next_count,
+           row->waiting_count, row->done_count, row->stale_count,
+           row->wip.limit, name ? name : "");
+    free(name);
+}
+
+static int cmd_list(int argc, char **argv, const cli_globals_t *g) {
+    giza_workspace_t ws;
+    char *path = NULL;
+    char today[11];
+    giza_query_filter_t filter;
+    giza_query_result_t tasks;
+    giza_project_list_t projects;
+    giza_view_t view = GIZA_VIEW_TODAY;
+    const char *search = NULL;
+    const char *project_ref = NULL;
+    const char *tag = NULL;
+    const char *state_arg = NULL;
+    const char *stale_arg = NULL;
+    bool include_closed = false;
+    bool tsv = false;
+    bool projects_view = false;
+    const char **words = NULL;
+    size_t words_len = 0;
+    int code = EXIT_OK;
+    size_t i;
+
+    if (argc > 1 && strcmp(argv[1], "--help") == 0) {
+        print_subcommand_usage(stdout, "list");
+        return EXIT_OK;
+    }
+    words = calloc((size_t)(argc > 0 ? argc : 1), sizeof *words);
+    if (words == NULL) {
+        return EXIT_FAIL;
+    }
+    memset(&filter, 0, sizeof filter);
+    memset(&tasks, 0, sizeof tasks);
+    memset(&projects, 0, sizeof projects);
+    code = load_workspace(g, &ws, &path, today);
+    if (code != EXIT_OK) {
+        goto out;
+    }
+    filter.today = today;
+    filter.stale_days = -1;
+
+    for (i = 1; i < (size_t)argc; i++) {
+        const char *arg = argv[i];
+        if (strcmp(arg, "--tsv") == 0) {
+            tsv = true;
+        } else if (strcmp(arg, "--include-closed") == 0) {
+            include_closed = true;
+        } else if (strcmp(arg, "--project") == 0) {
+            code = take_value(argc, argv, &i, arg, &project_ref);
+            if (code != EXIT_OK) goto out;
+        } else if (strcmp(arg, "--tag") == 0) {
+            code = take_value(argc, argv, &i, arg, &tag);
+            if (code != EXIT_OK) goto out;
+        } else if (strcmp(arg, "--state") == 0) {
+            code = take_value(argc, argv, &i, arg, &state_arg);
+            if (code != EXIT_OK) goto out;
+        } else if (strcmp(arg, "--stale-days") == 0) {
+            code = take_value(argc, argv, &i, arg, &stale_arg);
+            if (code != EXIT_OK) goto out;
+            if (stale_arg == NULL || stale_arg[0] < '0' ||
+                stale_arg[0] > '9') {
+                fprintf(stderr, "tam-giza: --stale-days needs a non-negative integer\n");
+                code = EXIT_USAGE; goto out;
+            }
+            filter.stale_days = atoi(stale_arg);
+        } else if (arg[0] != '-') {
+            words[words_len++] = arg;
+        } else {
+            fprintf(stderr, "tam-giza: unknown option '%s'\n", arg);
+            code = EXIT_USAGE; goto out;
+        }
+    }
+    if (words_len > 0) {
+        if (strcmp(words[0], "projects") == 0) {
+            projects_view = true;
+        } else if (!giza_view_from_str(words[0], &view)) {
+            fprintf(stderr, "tam-giza: unknown view '%s'\n", words[0]);
+            code = EXIT_USAGE; goto out;
+        }
+        if (view == GIZA_VIEW_SEARCH) {
+            if (words_len < 2) {
+                fprintf(stderr, "tam-giza: list search needs a query\n");
+                code = EXIT_USAGE; goto out;
+            }
+            search = join_words((int)words_len, (char **)words, 1);
+            if (search == NULL) { code = EXIT_FAIL; goto out; }
+            filter.search = search;
+        } else if (words_len > 1) {
+            fprintf(stderr, "tam-giza: unexpected argument '%s'\n", words[1]);
+            code = EXIT_USAGE; goto out;
+        }
+    }
+    filter.project_ref = project_ref;
+    filter.tag = tag;
+    filter.include_closed = include_closed;
+    if (state_arg != NULL) {
+        if (!giza_task_state_from_str(state_arg, &filter.state)) {
+            fprintf(stderr, "tam-giza: invalid state '%s'\n", state_arg);
+            code = EXIT_USAGE; goto out;
+        }
+        filter.has_state = true;
+    }
+
+    if (projects_view) {
+        code = giza_query_projects(&ws, today, filter.stale_days, &projects);
+        if (code != GIZA_OK) {
+            code = err_exit(code, "query projects");
+            goto out;
+        }
+        for (size_t j = 0; j < projects.len; j++) {
+            if (tsv) print_project_tsv(&projects.items[j], j + 1);
+            else      print_project_human(&projects.items[j], j + 1);
+        }
+        for (size_t j = 0; j < projects.len; j++) {
+            if (projects.items[j].wip.exceeded) {
+                warn_wip(&ws, projects.items[j].project);
+            }
+        }
+        warn_wip(&ws, NULL);
+        goto out;
+    }
+    code = giza_query_tasks(&ws, view, &filter, &tasks);
+    if (code != GIZA_OK) {
+        code = err_exit(code, "query tasks");
+        goto out;
+    }
+    for (size_t j = 0; j < tasks.len; j++) {
+        if (tsv) print_task_tsv(&tasks.items[j], j + 1);
+        else      print_task_human(&ws, &tasks.items[j], j + 1);
+    }
+    warn_wip(&ws, NULL);
+
+out:
+    free(words);
+    free((void *)search);
+    giza_query_result_free(&tasks);
+    giza_project_list_free(&projects);
+    giza_workspace_free(&ws);
+    free(path);
+    return code;
+}
+
+/* ------------------------------- show ---------------------------------- */
+
+static int cmd_show(int argc, char **argv, const cli_globals_t *g) {
+    giza_workspace_t ws;
+    char *path = NULL;
+    char today[11];
+    const char *id;
+    giza_task_row_t row;
+    giza_project_list_t projects;
+    int code = EXIT_OK;
+    giza_err_t err;
+
+    if (argc > 1 && strcmp(argv[1], "--help") == 0) {
+        print_subcommand_usage(stdout, "show");
+        return EXIT_OK;
+    }
+    if (argc < 2) {
+        fprintf(stderr, "tam-giza: show needs an ID\n");
+        return EXIT_USAGE;
+    }
+    memset(&projects, 0, sizeof projects);
+    id = argv[1];
+    code = load_workspace(g, &ws, &path, today);
+    if (code != EXIT_OK) {
+        return code;
+    }
+    const giza_task_t *task = giza_workspace_find_task_const(&ws, id);
+    if (task != NULL) {
+        memset(&row, 0, sizeof row);
+        err = giza_query_eval_task(&ws, task, today, -1, &row);
+        if (err != GIZA_OK) {
+            code = err_exit(err, "evaluate task");
+            goto out;
+        }
+        printf("id: %s\n", task->id);
+        printf("title: %s\n", task->title ? task->title : "");
+        printf("state: %s%s\n", giza_task_state_to_str(task->state),
+               giza_task_is_open(task) ? "" : " (closed)");
+        printf("project: %s\n", row.project
+               ? row.project->slug : "-");
+        printf("priority: %s\n", giza_priority_to_str(task->priority));
+        if (task->scheduled) printf("scheduled: %s\n", task->scheduled);
+        if (task->due) {
+            printf("due: %s%s%s\n", task->due,
+                   row.overdue ? " (overdue)" : "",
+                   row.due_today ? " (today)" : "");
+        }
+        if (task->wait_until) printf("wait_until: %s\n", task->wait_until);
+        if (task->waiting_on) printf("waiting_on: %s\n", task->waiting_on);
+        if (task->blocked_by.len > 0) {
+            printf("blocked_by:");
+            for (size_t j = 0; j < task->blocked_by.len; j++) {
+                const char *bid = task->blocked_by.items[j];
+                const giza_task_t *pred =
+                    giza_workspace_find_task_const(&ws, bid);
+                printf(" %s (%s)", bid,
+                       pred ? (pred->title ? pred->title : "(no title)")
+                            : "(missing)");
+            }
+            printf("\n");
+        }
+        if (task->tags.len > 0) {
+            printf("tags:");
+            for (size_t j = 0; j < task->tags.len; j++) {
+                printf(" %s", task->tags.items[j]);
+            }
+            printf("\n");
+        }
+        if (task->resume_note) printf("resume_note: %s\n", task->resume_note);
+        printf("visibility: %s\n", giza_visibility_to_str(task->visibility));
+        printf("billable: %s\n", task->billable ? "true" : "false");
+        printf("created_at: %s\n", task->created_at ? task->created_at : "");
+        printf("updated_at: %s\n", task->updated_at ? task->updated_at : "");
+        if (task->completed_at) printf("completed_at: %s\n", task->completed_at);
+        if (row.age_days >= 0) printf("age_days: %lld\n", (long long)row.age_days);
+        printf("stale: %s\n", row.stale ? "true" : "false");
+        printf("availability: %s\n", row.wait.reasons == 0
+               ? "available"
+               : row.wait.reasons == GIZA_WAIT_STATE ? "waiting (state)"
+               : "waiting");
+        if (row.wait.reasons != 0) {
+            printf("wait_reasons: %s\n",
+                   giza_wait_reasons_to_str(row.wait.reasons));
+            for (size_t j = 0; j < row.wait.open_blockers.len; j++) {
+                const giza_task_t *pred = giza_workspace_find_task_const(
+                    &ws, row.wait.open_blockers.items[j]);
+                printf("  waiting_for: %s (%s)\n",
+                       row.wait.open_blockers.items[j],
+                       pred && pred->title ? pred->title : "(no title)");
+            }
+            for (size_t j = 0; j < row.wait.missing_blockers.len; j++) {
+                printf("  waiting_for: %s (missing)\n",
+                       row.wait.missing_blockers.items[j]);
+            }
+        }
+        for (size_t j = 0; j < task->unknown_fields.len; j++) {
+            printf("x_%s: %s\n", task->unknown_fields.items[j].key,
+                   task->unknown_fields.items[j].value);
+        }
+        if (task->body != NULL && task->body_len > 0) {
+            printf("---\n");
+            fwrite(task->body, 1, task->body_len, stdout);
+            if (task->body[task->body_len - 1] != '\n') {
+                printf("\n");
+            }
+        }
+        giza_task_row_free(&row);
+    } else {
+        const giza_project_t *p =
+            giza_workspace_resolve_project_const(&ws, id);
+        if (p == NULL) {
+            fprintf(stderr, "tam-giza: no task or project with ID '%s'\n", id);
+            code = EXIT_FAIL;
+            goto out;
+        }
+        err = giza_query_projects(&ws, today, -1, &projects);
+        if (err != GIZA_OK) {
+            code = err_exit(err, "query projects");
+            goto out;
+        }
+        printf("id: %s\n", p->id);
+        printf("slug: %s\n", p->slug);
+        printf("name: %s\n", p->name ? p->name : "");
+        printf("status: %s\n", giza_project_status_to_str(p->status));
+        if (p->client) printf("client: %s\n", p->client);
+        printf("wip_limit: %d\n", p->wip_limit);
+        printf("created_at: %s\n", p->created_at ? p->created_at : "");
+        printf("updated_at: %s\n", p->updated_at ? p->updated_at : "");
+        for (size_t j = 0; j < projects.len; j++) {
+            if (strcmp(projects.items[j].project->id, p->id) == 0) {
+                printf("open: %zu doing: %zu next: %zu waiting: %zu "
+                       "done: %zu stale: %zu\n",
+                       projects.items[j].open_count,
+                       projects.items[j].doing_count,
+                       projects.items[j].next_count,
+                       projects.items[j].waiting_count,
+                       projects.items[j].done_count,
+                       projects.items[j].stale_count);
+                break;
+            }
+        }
+        for (size_t j = 0; j < p->unknown_fields.len; j++) {
+            printf("x_%s: %s\n", p->unknown_fields.items[j].key,
+                   p->unknown_fields.items[j].value);
+        }
+        if (p->notes != NULL && p->notes_len > 0) {
+            printf("---\n");
+            fwrite(p->notes, 1, p->notes_len, stdout);
+            if (p->notes[p->notes_len - 1] != '\n') {
+                printf("\n");
+            }
+        }
+    }
+
+out:
+    giza_project_list_free(&projects);
+    giza_workspace_free(&ws);
+    free(path);
+    return code;
+}
+
+/* ------------------------------- edit ---------------------------------- */
+
+static int cmd_edit(int argc, char **argv, const cli_globals_t *g) {
+    giza_workspace_t ws;
+    char *path = NULL;
+    char today[11];
+    char now[21];
+    const char *id;
+    giza_task_t *task;
+    giza_task_state_t new_state;
+    bool state_changed = false;
+    int code = EXIT_OK;
+    giza_err_t err;
+    size_t i;
+
+    if (argc > 1 && strcmp(argv[1], "--help") == 0) {
+        print_subcommand_usage(stdout, "edit");
+        return EXIT_OK;
+    }
+    if (argc < 2) {
+        fprintf(stderr, "tam-giza: edit needs an ID\n");
+        return EXIT_USAGE;
+    }
+    id = argv[1];
+    code = load_workspace(g, &ws, &path, today);
+    if (code != EXIT_OK) {
+        return code;
+    }
+    task = giza_workspace_find_task(&ws, id);
+    if (task == NULL) {
+        fprintf(stderr, "tam-giza: task '%s' not found\n", id);
+        code = EXIT_FAIL;
+        goto out;
+    }
+    if (task->read_only || task->format_version > GIZA_FORMAT_VERSION) {
+        fprintf(stderr, "tam-giza: task '%s' uses newer format %d; "
+                        "upgrade tam-giza before editing\n",
+                id, task->format_version);
+        code = EXIT_FORMAT;
+        goto out;
+    }
+
+    for (i = 2; i < (size_t)argc; i++) {
+        const char *arg = argv[i];
+        const char *val;
+        if (strcmp(arg, "--title") == 0) {
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            err = giza_set_str(&task->title, val);
+            if (err != GIZA_OK) { code = err_exit(err, "set title"); goto out; }
+        } else if (strcmp(arg, "--state") == 0) {
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            if (!giza_task_state_from_str(val, &new_state)) {
+                fprintf(stderr, "tam-giza: invalid state '%s'\n", val);
+                code = EXIT_USAGE; goto out;
+            }
+            state_changed = true;
+        } else if (strcmp(arg, "--project") == 0) {
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            if (strcmp(val, "none") == 0) {
+                err = giza_set_str(&task->project_id, NULL);
+            } else {
+                const giza_project_t *p =
+                    giza_workspace_resolve_project_const(&ws, val);
+                if (p == NULL) {
+                    fprintf(stderr, "tam-giza: project '%s' not found\n", val);
+                    code = EXIT_FAIL; goto out;
+                }
+                err = giza_set_str(&task->project_id, p->id);
+            }
+            if (err != GIZA_OK) { code = err_exit(err, "set project"); goto out; }
+        } else if (strcmp(arg, "--priority") == 0) {
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            if (!giza_priority_from_str(val, &task->priority)) {
+                fprintf(stderr, "tam-giza: invalid priority '%s'\n", val);
+                code = EXIT_USAGE; goto out;
+            }
+        } else if (strcmp(arg, "--scheduled") == 0 ||
+                   strcmp(arg, "--due") == 0 ||
+                   strcmp(arg, "--wait-until") == 0) {
+            char **field = strcmp(arg, "--scheduled") == 0
+                ? &task->scheduled
+                : (strcmp(arg, "--due") == 0 ? &task->due : &task->wait_until);
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            if (!parse_date_opt(arg, val)) { code = EXIT_USAGE; goto out; }
+            err = giza_set_str(field, strcmp(val, "none") == 0 ? NULL : val);
+            if (err != GIZA_OK) { code = err_exit(err, "set date"); goto out; }
+        } else if (strcmp(arg, "--waiting-on") == 0) {
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            err = giza_set_str(&task->waiting_on,
+                               val[0] == '\0' ? NULL : val);
+            if (err != GIZA_OK) { code = err_exit(err, "set waiting_on"); goto out; }
+        } else if (strcmp(arg, "--resume-note") == 0) {
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            err = giza_set_str(&task->resume_note,
+                               val[0] == '\0' ? NULL : val);
+            if (err != GIZA_OK) { code = err_exit(err, "set resume_note"); goto out; }
+        } else if (strcmp(arg, "--add-tag") == 0) {
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            err = giza_str_list_push(&task->tags, val, strlen(val));
+            if (err != GIZA_OK) { code = err_exit(err, "add tag"); goto out; }
+        } else if (strcmp(arg, "--remove-tag") == 0) {
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            (void)giza_str_list_remove(&task->tags, val);
+        } else if (strcmp(arg, "--add-blocker") == 0) {
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            err = giza_task_add_blocked_by(&ws, task, val);
+            if (err != GIZA_OK) { code = err_exit(err, "add blocker"); goto out; }
+        } else if (strcmp(arg, "--remove-blocker") == 0) {
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            (void)giza_str_list_remove(&task->blocked_by, val);
+        } else if (strcmp(arg, "--visibility") == 0) {
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            if (!giza_visibility_from_str(val, &task->visibility)) {
+                fprintf(stderr, "tam-giza: invalid visibility '%s'\n", val);
+                code = EXIT_USAGE; goto out;
+            }
+        } else if (strcmp(arg, "--billable") == 0) {
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            if (strcmp(val, "true") == 0) task->billable = true;
+            else if (strcmp(val, "false") == 0) task->billable = false;
+            else {
+                fprintf(stderr, "tam-giza: --billable expects true or false\n");
+                code = EXIT_USAGE; goto out;
+            }
+        } else if (strcmp(arg, "--body") == 0) {
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            err = giza_set_str(&task->body, val);
+            if (err != GIZA_OK) { code = err_exit(err, "set body"); goto out; }
+        } else {
+            fprintf(stderr, "tam-giza: unknown option '%s'\n", arg);
+            code = EXIT_USAGE;
+            goto out;
+        }
+    }
+    if (giza_now_utc(now) != GIZA_OK) {
+        fprintf(stderr, "tam-giza: cannot read current time\n");
+        code = EXIT_FAIL; goto out;
+    }
+    if (state_changed) {
+        err = giza_task_set_state(task, new_state, now);
+    } else {
+        err = giza_set_str(&task->updated_at, now);
+    }
+    if (err != GIZA_OK) { code = err_exit(err, "update task"); goto out; }
+    task->dirty = true;
+    err = giza_save_task(&ws, task, false);
+    if (err != GIZA_OK) { code = err_exit(err, "save task"); goto out; }
+    printf("%s updated\n", id);
+    warn_wip(&ws, task->project_id
+             ? giza_workspace_resolve_project_const(&ws, task->project_id)
+             : NULL);
+
+out:
+    giza_workspace_free(&ws);
+    free(path);
+    return code;
+}
+
+/* ------------------------------- done ---------------------------------- */
+
+static int cmd_done(int argc, char **argv, const cli_globals_t *g) {
+    giza_workspace_t ws;
+    char *path = NULL;
+    char today[11];
+    char now[21];
+    const char *id;
+    giza_task_t *task;
+    giza_str_list_t unblocked;
+    giza_err_t err;
+    int code = EXIT_OK;
+    bool cancel = false;
+
+    if (argc > 1 && strcmp(argv[1], "--help") == 0) {
+        print_subcommand_usage(stdout, "done");
+        return EXIT_OK;
+    }
+    if (argc < 2) {
+        fprintf(stderr, "tam-giza: done needs an ID\n");
+        return EXIT_USAGE;
+    }
+    id = argv[1];
+    for (int i = 2; i < argc; i++) {
+        if (strcmp(argv[i], "--cancel") == 0) {
+            cancel = true;
+        } else {
+            fprintf(stderr, "tam-giza: unknown option '%s'\n", argv[i]);
+            return EXIT_USAGE;
+        }
+    }
+    code = load_workspace(g, &ws, &path, today);
+    if (code != EXIT_OK) {
+        return code;
+    }
+    task = giza_workspace_find_task(&ws, id);
+    if (task == NULL) {
+        fprintf(stderr, "tam-giza: task '%s' not found\n", id);
+        code = EXIT_FAIL;
+        goto out;
+    }
+    if (task->read_only || task->format_version > GIZA_FORMAT_VERSION) {
+        fprintf(stderr, "tam-giza: task '%s' uses newer format %d; "
+                        "upgrade tam-giza before editing\n",
+                id, task->format_version);
+        code = EXIT_FORMAT;
+        goto out;
+    }
+    if (giza_now_utc(now) != GIZA_OK) {
+        fprintf(stderr, "tam-giza: cannot read current time\n");
+        code = EXIT_FAIL; goto out;
+    }
+    memset(&unblocked, 0, sizeof unblocked);
+    err = giza_find_unblocked_by(&ws, id, today, &unblocked);
+    if (err != GIZA_OK) {
+        code = err_exit(err, "check dependents");
+        goto out;
+    }
+    err = giza_task_set_state(task,
+                              cancel ? GIZA_TASK_CANCELLED : GIZA_TASK_DONE,
+                              now);
+    if (err != GIZA_OK) { code = err_exit(err, "transition task"); goto out; }
+    err = giza_save_task(&ws, task, false);
+    if (err != GIZA_OK) { code = err_exit(err, "save task"); goto out; }
+    printf("%s -> %s\n", id, cancel ? "cancelled" : "done");
+    for (size_t i = 0; i < unblocked.len; i++) {
+        printf("%s -> unblocked\n", unblocked.items[i]);
+    }
+    giza_str_list_free(&unblocked);
+
+out:
+    giza_workspace_free(&ws);
+    free(path);
+    return code;
+}
+
+/* ------------------------------- check --------------------------------- */
+
+static void print_check_report(const giza_check_report_t *report) {
+    for (size_t i = 0; i < report->issues_len; i++) {
+        const giza_check_issue_t *issue = &report->issues[i];
+        printf("%s: %s: %s\n", giza_issue_kind_to_str(issue->kind),
+               issue->subject, issue->detail);
+    }
+    if (report->overall_wip.exceeded) {
+        fprintf(stderr,
+                "tam-giza: advisory: %zu doing tasks exceed WIP limit %d\n",
+                report->overall_wip.count, report->overall_wip.limit);
+    }
+    for (size_t i = 0; i < report->projects.len; i++) {
+        const giza_project_row_t *row = &report->projects.items[i];
+        if (row->wip.exceeded) {
+            fprintf(stderr,
+                    "tam-giza: advisory: project %s has %zu doing tasks "
+                    "(WIP limit %d)\n",
+                    row->project->slug, row->wip.count, row->wip.limit);
+        }
+    }
+}
+
+static int cmd_check(int argc, char **argv, const cli_globals_t *g) {
+    giza_workspace_t ws;
+    char *path = NULL;
+    char today[11];
+    giza_check_report_t report;
+    bool clean_tmp = false;
+    size_t removed = 0;
+    int code = EXIT_OK;
+    giza_err_t err;
+
+    if (argc > 1 && strcmp(argv[1], "--help") == 0) {
+        print_subcommand_usage(stdout, "check");
+        return EXIT_OK;
+    }
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--clean-tmp") == 0) {
+            clean_tmp = true;
+        } else {
+            fprintf(stderr, "tam-giza: unknown option '%s'\n", argv[i]);
+            return EXIT_USAGE;
+        }
+    }
+    code = load_workspace(g, &ws, &path, today);
+    if (code != EXIT_OK) {
+        return code;
+    }
+    if (clean_tmp) {
+        for (size_t i = 0; i < ws.stray_tmps.len; i++) {
+            const char *rel = ws.stray_tmps.items[i];
+            char *full = NULL;
+            struct stat st;
+            if (tam_path_is_safe_rel(rel)) {
+                full = tam_path_join_under(path, rel);
+            }
+            if (full == NULL || lstat(full, &st) != 0 || !S_ISREG(st.st_mode)) {
+                fprintf(stderr, "tam-giza: refusing to clean unsafe temp '%s'\n",
+                        rel);
+                free(full);
+                code = EXIT_FAIL;
+                goto out;
+            }
+            if (unlink(full) != 0) {
+                fprintf(stderr, "tam-giza: cannot remove '%s'\n", rel);
+                free(full);
+                code = EXIT_FAIL;
+                goto out;
+            }
+            printf("Removed stray temp file %s\n", rel);
+            free(full);
+            removed++;
+        }
+        if (removed > 0) {
+            giza_workspace_free(&ws);
+            giza_workspace_init(&ws);
+            err = giza_workspace_load(path, &ws, NULL);
+            if (err != GIZA_OK) {
+                code = err_exit(err, "reload workspace");
+                goto out;
+            }
+        }
+    }
+    memset(&report, 0, sizeof report);
+    err = giza_workspace_check(&ws, today, &report);
+    if (err != GIZA_OK) {
+        code = err_exit(err, "check workspace");
+        goto out;
+    }
+    print_check_report(&report);
+    if (report.issues_len == 0) {
+        printf("Workspace OK\n");
+    } else {
+        code = EXIT_FAIL;
+    }
+    giza_check_report_free(&report);
+
+out:
+    giza_workspace_free(&ws);
+    free(path);
+    return code;
+}
+
+int giza_cli_main(int argc, char **argv) {
+    cli_globals_t g;
+    char **rest = NULL;
+    int rest_argc = 0;
+    int code;
+
+    memset(&g, 0, sizeof g);
+    code = split_globals(argc, argv, &g, &rest, &rest_argc);
+    if (code != EXIT_OK) {
+        return code;
+    }
+    if (g.version) {
+        printf("tam-giza %s\n", TAM_GIZA_VERSION);
+        code = EXIT_OK;
+        goto out;
+    }
+    if (g.today != NULL && !giza_valid_date(g.today)) {
+        fprintf(stderr, "tam-giza: invalid date '%s' (expected YYYY-MM-DD)\n",
+                g.today);
+        code = EXIT_USAGE;
+        goto out;
+    }
+    if (g.help || rest_argc < 2) {
+        print_usage(stdout);
+        code = EXIT_OK;
+        goto out;
+    }
+    if (rest[1] == NULL) {
+        code = EXIT_USAGE;
+        goto out;
+    }
+    const char *cmd = rest[1];
+    /* Handlers take argv[1] as their first argument, so drop the command. */
+    char **sub = calloc((size_t)rest_argc, sizeof *sub);
+    if (sub == NULL) {
+        code = EXIT_FAIL;
+        goto out;
+    }
+    sub[0] = rest[0];
+    for (int i = 2; i < rest_argc; i++) {
+        sub[i - 1] = rest[i];
+    }
+    int sub_argc = rest_argc - 1;
+
+    if (strcmp(cmd, "init") == 0) {
+        code = cmd_init(sub_argc, sub, &g);
+    } else if (strcmp(cmd, "add") == 0) {
+        code = cmd_add(sub_argc, sub, &g);
+    } else if (strcmp(cmd, "list") == 0) {
+        code = cmd_list(sub_argc, sub, &g);
+    } else if (strcmp(cmd, "show") == 0) {
+        code = cmd_show(sub_argc, sub, &g);
+    } else if (strcmp(cmd, "edit") == 0) {
+        code = cmd_edit(sub_argc, sub, &g);
+    } else if (strcmp(cmd, "done") == 0) {
+        code = cmd_done(sub_argc, sub, &g);
+    } else if (strcmp(cmd, "check") == 0) {
+        code = cmd_check(sub_argc, sub, &g);
+    } else {
+        fprintf(stderr, "tam-giza: unknown command '%s' (try --help)\n", cmd);
+        code = EXIT_USAGE;
+    }
+    free(sub);
+
+out:
+    free(rest);
+    return code;
+}

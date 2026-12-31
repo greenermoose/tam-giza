@@ -7,9 +7,22 @@ tam-atom, all linked in statically.
 
 Follows the tam-idol 1.17.1 standard.
 
-Version 0.1.0 provides the C17 core data model, plain-text storage,
-atomic writes, conflict detection, and unit tests. CLI subcommands
-arrive in 0.1.1 and --tui in 0.1.2.
+Version 0.1.1 provides the C17 core data model, plain-text storage,
+atomic writes, conflict detection, the pure query engine, and the
+non-interactive CLI:
+
+  tam-giza init                 create a workspace
+  tam-giza add <title>          capture a task
+  tam-giza list [view]          inbox, today (default), next, waiting,
+                                projects, stale, search <query>, all
+  tam-giza show <id>            task or project detail
+  tam-giza edit <id> [options]  clarify or refile a task
+  tam-giza done <id> [--cancel] complete or cancel a task
+  tam-giza check [--clean-tmp]  workspace integrity check
+
+Global options: -w/--workspace <dir>, --today <YYYY-MM-DD>, -h/--help,
+-V/--version. Most list commands also accept --tsv for scripts. --tui
+arrives in 0.1.2.
 
 
 WHY
