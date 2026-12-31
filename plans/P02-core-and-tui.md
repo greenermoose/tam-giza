@@ -1,7 +1,6 @@
 # P02: Core and text mode
 
-- **Status:** not started (waits for Fred's approval of P01 requirements
-  and this plan)
+- **Status:** not started (approved 2026-12-30; ready for 0.1.0)
 - **Phase:** PH02
 
 ## Goal
@@ -82,5 +81,4 @@ daily workflow from [arch/requirements.md](../arch/requirements.md).
 
 ## Open points
 
-- None; Fred's approval of `arch/requirements.md` and this plan starts
-  `0.1.0`.
+None.

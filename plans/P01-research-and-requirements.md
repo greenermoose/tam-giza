@@ -1,7 +1,6 @@
 # P01: Research and requirements
 
-- **Status:** in progress, 0.0.2 (0.0.1 done; 0.0.2 requirements and
-  plans drafted, awaiting Fred's approval)
+- **Status:** done, 0.0.2 (2026-12-30)
 - **Phase:** PH01
 
 ## Goal
@@ -30,6 +29,8 @@ write the requirements and the plans that turn them into tam-giza.
   (Git-friendly layout, atomic saves, visible conflict handling),
   reserving `assignee` and `client` fields for `PH04` read-only client
   reports; no server or multi-user permissions in version 1.
+- 2026-12-30, Fred: approved `arch/requirements.md` and
+  `plans/P02-core-and-tui.md`, closing `PH01`.
 
 ## Versions
 
@@ -49,7 +50,7 @@ write the requirements and the plans that turn them into tam-giza.
   shared trial dataset.
 - `ideas/sources` checked (no reference clones needed yet).
 
-### 0.0.2 Requirements (drafted 2026-12-30; awaiting Fred's approval)
+### 0.0.2 Requirements (done 2026-12-30)
 
 - [arch/requirements.md](../arch/requirements.md): users, v1 must-have
   and must-not-have scope, `PH04` boundaries, and trial dataset.
@@ -63,7 +64,7 @@ write the requirements and the plans that turn them into tam-giza.
 - `tools/idol-check` (from tam-idol) passes. (Passed 2026-12-30.)
 - Every idea in the report has a verdict, and every adopted idea has a
   place in a plan. (Done 2026-12-30.)
-- Fred approves the requirements and the PH02 plan. (Waiting for Fred.)
+- Fred approves the requirements and the PH02 plan. (Approved 2026-12-30.)
 
 ## Dependencies
 
@@ -80,5 +81,4 @@ None added. The program's dependencies are set out in
 
 ## Open points
 
-None. All three initial open points were decided by Fred on 2026-12-30.
-PH01 closes once Fred approves `arch/requirements.md` and `P02`.
+None. All open points were decided and approved by Fred on 2026-12-30.

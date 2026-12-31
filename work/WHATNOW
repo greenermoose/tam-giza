@@ -7,24 +7,24 @@ Updated: 2026-12-30, with W3
 
 STATE
 
-  Version 0.0.2 on dev (no code yet). Milestone 0.0.1 (Ideas) is done.
-  Milestone 0.0.2 (Requirements) is drafted with arch/requirements.md,
-  arch/data-model.md, arch/file-format.md, and phase plans P02 to P04,
-  incorporating Fred's 2026-12-30 decisions on v1 scope, bookkeeping
-  boundary, and single-user plain-text storage.
+  Version 0.0.2 on dev (no code yet). PH01 (Research and requirements)
+  is done: 0.0.1 Ideas and 0.0.2 Requirements are complete, and Fred
+  approved arch/requirements.md and plans/P02-core-and-tui.md on
+  2026-12-30.
 
 NEXT
 
-  1. After Fred approves arch/requirements.md and
-     plans/P02-core-and-tui.md, mark P01 done and start PH02 (0.1.0):
-     Makefile to the Tamlinux Make standard, src/core/ data model,
-     plain-text parser/writer with unknown-field preservation, atomic
-     saves, conflict detection, and tests/test_core.c.
+  1. Start PH02 (0.1.0) per plans/P02-core-and-tui.md:
+     - Makefile to the Tamlinux Make standard (TIMING, build/tam-giza,
+       test, install, uninstall, clean), src/core/, tests/, playpen/.
+     - C17 data model (arch/data-model.md) and plain-text parser/writer
+       (arch/file-format.md) preserving unknown fields and body text.
+     - Atomic writes, stray temp-file detection, conflict detection,
+       blocked_by cycle checking, and tests/test_core.c.
 
 WAITING FOR FRED
 
-  Approval of arch/requirements.md and plans/P02-core-and-tui.md to
-  close P01 and begin PH02 (0.1.0).
+  Nothing.
 
 WATCH OUT
 

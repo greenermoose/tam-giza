@@ -3,6 +3,7 @@ W3 REQUIREMENTS, DESIGN DOCS, AND PHASE PLANS
 Date: 2026-12-30
 AI harness: agy 1.6.6
 AI model: Gemini Neon (Medium)
+Commits: 2bb02ef
 Continues: W2
 
 GUIDANCE
@@ -17,6 +18,9 @@ GUIDANCE
   stays in bookkeeping; v1 uses single-user local plain-text files
   reserving assignee and client fields for PH04 client reports.
 
+  Fred: "I have reviewed and approve tam-giza/arch/requirements.md
+  and tam-giza/plans/P02-core-and-tui.md."
+
 DONE
 
   - Closed out 0.0.1 Ideas: reconciled ideas/synthesis.md with the
@@ -27,6 +31,8 @@ DONE
   - Drafted phase plans P02-core-and-tui.md, P03-window-mode.md, and
     P04-small-business.md; updated P01, plans/README-plans,
     ROADMAP.md, and VERSION to 0.0.2.
+  - Recorded Fred's approval of arch/requirements.md and P02,
+    marking P01 / PH01 done and PH02 (0.1.0) ready to start.
   - Verified tam-idol/tools/idol-check, line lengths, links, and
     privacy hygiene.
 
@@ -36,6 +42,6 @@ FAILED
 
 HANDOFF
 
-  - Fred reviews and approves arch/requirements.md and
-    plans/P02-core-and-tui.md to close P01, then PH02 starts at 0.1.0
-    (C17 core, plain-text storage, atomic saves, and recovery tests).
+  - PH01 is done at 0.0.2. Start PH02 (0.1.0): Makefile to the
+    Tamlinux Make standard, src/core/ data model, plain-text
+    parser/writer, atomic saves, conflict detection, and core tests.
