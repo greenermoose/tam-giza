@@ -3,36 +3,47 @@ WHATNOW
 What tam-giza is doing now and what comes next. Read this first;
 revise it at the end of every session (work/README-work).
 
-Updated: 2026-12-31, with W5
+Updated: 2026-12-31, with W6
 
 STATE
 
-  Version 0.1.1 on dev. PH02 0.1.1 is done: pure query engine
-  (src/core/giza_query.{h,c}), non-interactive CLI
-  (src/cli.{h,c}, src/main.c), C17 query tests (tests/test_query.c),
-  Lua 5.5 CLI tests (tests/test_cli.lua), and documentation/records
-  (W5, P05, P02, ROADMAP.md, README). make test, make sanitize,
-  check-lua55.lua, and idol-check pass with zero warnings.
+  Version 0.1.2 on dev. PH02 0.1.2 is implemented and awaits Fred's
+  trial: --tui on libtam-tui (src/tui/giza_tui.{h,c}) with Inbox,
+  Today, Next, Waiting, Projects, Stale and Search tabs, task
+  detail/notes, capture, clarify/refile prompts, state transitions,
+  resume notes, $EDITOR body editing, WIP warnings and conflict
+  prompts; --binds prints the key table. Keys documented in
+  keys/keybindings.md. Trial dataset expanded in
+  playpen/sample-workspace. make test and make sanitize pass,
+  including the new headless tests/test_tui.c (187 checks); a
+  `script` PTY smoke opened the Waiting detail on a real terminal.
+  Also fixed in passing: conflict-copy sidecars no longer break
+  the next workspace load (src/core/giza_store.c, regression test
+  in tests/test_core.c). See W6 and plans/P06-tui.md.
 
 NEXT
 
-  1. Implement PH02 0.1.2 per plans/P02-core-and-tui.md:
-     - src/tui/ built on libtam-tui (--tui), views for Inbox, Today,
-       Next, Waiting, Projects, Task detail/notes, Search/Stale.
-     - Full keybindings in keys/keybindings.md passing
-       tam-idol/tools/check-keys.lua.
-     - Interactive capture, clarify/refile, state transitions, resume
-       note editing, advisory WIP warning, and conflict prompt.
-     - End-to-end trial on the shared trial dataset from
-       arch/requirements.md; Fred tries it and accepts 0.1.2.
+  1. Fred tries `tam-giza --tui` on a copy of the trial dataset
+     (cp -r playpen/sample-workspace /tmp/ws, then
+     tam-giza -w /tmp/ws --tui) and accepts 0.1.2: capture,
+     clarify from Inbox, edit from Today, complete a blocker,
+     external edit shows the conflict prompt, restore from a
+     fresh copy. On acceptance, flip P06/P02/ROADMAP 0.1.2 from
+     implemented to Done in the same commit.
+  2. Implement PH03 0.2.0 per plans/P03-window-mode.md: --gui on
+     tam-atom sharing core, actions and keys with --tui, plus
+     live external-change reload.
 
 WAITING FOR FRED
 
-  Fred to try the 0.1.1 CLI on a real workspace before 0.1.2.
+  Fred to try the installed 0.1.2 --tui (and, folded into the same
+  sitting, the 0.1.1 CLI) on the trial dataset and accept 0.1.2.
 
 WATCH OUT
 
   No external libraries beyond C17, libtam (with libtam-tui), and
-  tam-atom, all linked statically. Scripts and CLI tests use Lua 5.5,
-  never Python. Inclusion in a Tamlinux candidate takes Fred's
-  "Include"; --tui is interactive and needs his approval to ship.
+  tam-atom, all linked statically. Scripts and CLI tests use Lua
+  5.5, never Python. Inclusion in a Tamlinux candidate takes
+  Fred's "Include"; --tui is interactive and needs his approval to
+  ship. Conflict sidecars (<id>.conflict-<pid>.md) are skipped by
+  the loader on purpose; do not "fix" that as a duplicate ID.

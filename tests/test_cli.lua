@@ -123,6 +123,25 @@ test("version, help and usage errors", function()
   eq(rc, 2, "invalid --today exit")
 end)
 
+test("--binds and --tui without a terminal", function()
+  local rc, out = run({ "--binds" })
+  eq(rc, 0, "--binds exit")
+  check(has(out, "new\tNew task"), "--binds lists the new action")
+  check(has(out, "guidance\tGuide"), "--binds lists guidance")
+
+  rc, out = run({ "--tui", "--binds" })
+  eq(rc, 0, "--tui --binds exit")
+  check(has(out, "reload\tReload workspace"), "--tui --binds lists reload")
+
+  local ws = fresh_ws()
+  rc, _, err = run({ "--tui", "-w", ws })
+  eq(rc, 1, "--tui without a terminal exit")
+  check(has(err, "needs a terminal"), "--tui without a terminal message")
+
+  rc = select(1, run({ "--tui", "extra", "-w", ws }))
+  eq(rc, 2, "--tui with an argument exit")
+end)
+
 test("init creates valid workspace and refuses duplicates", function()
   local ws = path(tmp_dir, "init-ws")
   local rc, _, err = run({ "init", "-w", ws })

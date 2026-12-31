@@ -11,6 +11,7 @@
 #include "giza_model.h"
 #include "giza_query.h"
 #include "giza_store.h"
+#include "giza_tui.h"
 
 #define EXIT_OK      0
 #define EXIT_FAIL    1
@@ -48,6 +49,8 @@ static void print_usage(FILE *out) {
         "  edit <id> [options]                 change a task\n"
         "  done <id> [--cancel]                complete (or cancel) a task\n"
         "  check [--clean-tmp]                 check workspace integrity\n"
+        "  --tui                               text mode on libtam-tui\n"
+        "  --binds, --tui --binds              print the text-mode keys\n"
         "\n"
         "Run 'tam-giza <command> --help' for command options.\n");
 }
@@ -85,6 +88,10 @@ static void print_subcommand_usage(FILE *out, const char *cmd) {
         fprintf(out, "Usage: tam-giza check [--clean-tmp]\n");
     } else if (strcmp(cmd, "init") == 0) {
         fprintf(out, "Usage: tam-giza init\n");
+    } else if (strcmp(cmd, "tui") == 0) {
+        fprintf(out,
+            "Usage: tam-giza --tui [--binds] [global options]\n"
+            "  Text mode on libtam-tui; --binds prints its keys.\n");
     } else {
         print_usage(out);
     }
@@ -1372,6 +1379,40 @@ int giza_cli_main(int argc, char **argv) {
         fprintf(stderr, "tam-giza: invalid date '%s' (expected YYYY-MM-DD)\n",
                 g.today);
         code = EXIT_USAGE;
+        goto out;
+    }
+    if (rest_argc >= 2 && strcmp(rest[1], "--tui") == 0) {
+        if (g.help) {
+            print_subcommand_usage(stdout, "tui");
+            code = EXIT_OK;
+        } else if (rest_argc == 3 && strcmp(rest[2], "--binds") == 0) {
+            code = giza_tui_print_binds(stdout);
+        } else if (rest_argc != 2) {
+            fprintf(stderr, "tam-giza: --tui takes no arguments "
+                            "(only --binds)\n");
+            code = EXIT_USAGE;
+        } else {
+            char *path = resolve_workspace(&g);
+            char today[11];
+            if (path == NULL) {
+                fprintf(stderr, "tam-giza: cannot resolve workspace path\n");
+                code = EXIT_FAIL;
+            } else if (!require_today(&g, today)) {
+                code = EXIT_USAGE;
+            } else {
+                code = giza_tui_main(path, today);
+            }
+            free(path);
+        }
+        goto out;
+    }
+    if (rest_argc >= 2 && strcmp(rest[1], "--binds") == 0) {
+        if (rest_argc != 2) {
+            fprintf(stderr, "tam-giza: --binds takes no arguments\n");
+            code = EXIT_USAGE;
+        } else {
+            code = giza_tui_print_binds(stdout);
+        }
         goto out;
     }
     if (g.help || rest_argc < 2) {

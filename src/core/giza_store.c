@@ -33,6 +33,14 @@ static bool is_stray_tmp_name(const char *name) {
     return name != NULL && strstr(name, ".tmp.") != NULL;
 }
 
+/* Sidecars written by giza_task_save_conflict_copy are preserved
+ * user copies, not records: never load them as tasks (their content
+ * carries the original task's ID, which would fail the whole load
+ * as a duplicate). */
+static bool is_conflict_copy_name(const char *name) {
+    return name != NULL && strstr(name, ".conflict-") != NULL;
+}
+
 static bool has_md_suffix(const char *name) {
     size_t len;
 
@@ -329,7 +337,7 @@ static giza_err_t load_tasks_from_dir(giza_workspace_t *ws,
             }
             continue;
         }
-        if (!has_md_suffix(name)) {
+        if (!has_md_suffix(name) || is_conflict_copy_name(name)) {
             continue;
         }
         full = tam_path_join(dir_path, name);

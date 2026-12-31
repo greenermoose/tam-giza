@@ -1,0 +1,67 @@
+W6 TEXT MODE (--tui) (0.1.2)
+
+Date: 2026-12-31
+AI harness: Muse Code 1.5.5
+AI model: muse-ember-1.1
+Commits: 572b364 (draft plan P06; the implementation commit that
+  carries this record is its successor)
+
+GUIDANCE
+
+  Fred: "Do the next work slice of tam-giza."
+  Fred: "Go. When you are done, install tam-giza to ~/.local/bin/
+  so I can test it."
+  (Going ahead settled the open gate in WHATNOW: 0.1.2 is built
+  while the 0.1.1 CLI trial is outstanding; Fred tries both at
+  acceptance, and 0.1.2 reads implemented, not done, until then.)
+
+DONE
+
+  - Implemented src/tui/giza_tui.{h,c}: libtam-tui front end with
+    Inbox/Today/Next/Waiting/Projects/Stale/Search tabs, task
+    detail/notes view, capture, clarify/refile prompt sequence,
+    done/cancel with unblocked reporting, resume notes, $EDITOR
+    body handoff, advisory WIP warnings, reload, and conflict
+    prompts (save conflict copy and reload, or keep local edits).
+    Selection is kept by persistent task ID across reloads.
+  - Dispatch in src/cli.c: --tui and --binds (shared -w/--today
+    resolution with the CLI); usage text updated.
+  - Makefile: libtam-tui pkg-config probe (0.63.0 floor), TUI
+    objects linked into tam-giza and tests/test_tui.
+  - tests/test_tui.c: headless in-memory screen tests, 187 checks
+    (views, detail, capture, clarify, resume, done unblocking,
+    search, project filter, cancel confirm, conflict flow,
+    stale, tiny screen, guide/menu over prompts, quit).
+  - tests/test_cli.lua: --binds output, --tui without a terminal
+    exits 1, --tui with an argument exits 2.
+  - keys/keybindings.md rewritten from --binds; check-keys passes
+    on the document and on --binds output. Shared app keys use
+    the standard ids (guidance/execute) as tam-view does.
+  - playpen/sample-workspace expanded to the shared trial dataset
+    (second client, blocked, refiled, personal errand, stale).
+  - Fixed a 0.1.0 loader bug the new tests exposed: conflict-copy
+    sidecars (<id>.conflict-<pid>.md) were loaded as records and
+    failed the next load as a duplicate ID. The loader now skips
+    them; regression check in tests/test_core.c.
+  - VERSION 0.1.2; ROADMAP.md, P02, P06, README, WHATNOW updated;
+    0.1.2 marked implemented awaiting Fred's trial, not done.
+  - Verified: make, make test, make sanitize, check-lua55,
+    idol-check, check-keys (document and --binds), and a `script`
+    PTY smoke at 80x24 (Waiting detail: title, body, waiting
+    reasons) on a copy of the trial dataset.
+
+FAILED
+
+  - First headless test run: 7 failures. Five were long titles
+    truncating at 80 columns (assertions now use the visible
+    prefix) and a status-string mismatch. The sixth was real:
+    after a conflict copy, reload failed and kept the old title,
+    which led to the loader sidecar bug fixed above.
+  - First PTY smoke opened the empty Today view, so Enter had no
+    detail to show; rerun via the Waiting tab showed the detail.
+
+HANDOFF
+
+  0.1.2 is implemented on dev and installed to ~/.local/bin for
+  Fred's trial. Next is Fred's acceptance, then PH03 0.2.0 --gui
+  per plans/P03-window-mode.md. WHATNOW has the detail.

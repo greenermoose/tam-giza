@@ -23,5 +23,9 @@ WHAT GOES HERE
 
 IN THIS REPOSITORY
 
-  sample-workspace/   a small plain-text workspace following
-                      arch/file-format.md (one project and one task).
+  sample-workspace/   the shared trial dataset (arch/requirements.md):
+                      a plain-text workspace with two client projects,
+                      a waiting client decision, a refiled task, a
+                      blocked task, a personal errand, and a stale
+                      task. Copy it before trying anything with it:
+                      cp -r sample-workspace /tmp/ws

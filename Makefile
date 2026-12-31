@@ -1,5 +1,6 @@
 # tam-giza: pure C17 project management for Tamlinux.
-# Links only the installed C system libraries and libtam (static libtam.a).
+# Links only the installed C system libraries, libtam (static
+# libtam.a) and libtam-tui for the text mode.
 #
 #   make            build build/tam-giza
 #   make test       unit tests
@@ -46,23 +47,33 @@ $(error tam-giza needs libtam $(LIBTAM_MIN) or later; install it, or add its pkg
 endif
 LIBTAM_CFLAGS := $(shell $(PKG_CONFIG) --cflags libtam)
 LIBTAM_LIBS := $(shell $(PKG_CONFIG) --libs libtam)
+LIBTAM_TUI_MIN = 0.63.0
+LIBTAM_TUI_OK := $(shell $(PKG_CONFIG) --atleast-version=$(LIBTAM_TUI_MIN) libtam-tui 2>/dev/null && echo yes)
+ifeq ($(LIBTAM_TUI_OK),)
+$(error tam-giza needs libtam-tui $(LIBTAM_TUI_MIN) or later; install it, or add its pkg-config directory to PKG_CONFIG_PATH)
+endif
+LIBTAM_TUI_CFLAGS := $(shell $(PKG_CONFIG) --cflags libtam-tui 2>/dev/null)
+LIBTAM_TUI_LIBS := $(shell $(PKG_CONFIG) --libs libtam-tui 2>/dev/null)
 # Relink when an installed static library changes.
 LIBTAM_ARCHIVES := $(shell $(PKG_CONFIG) --variable=archives libtam)
+LIBTAM_TUI_ARCHIVES := $(shell $(PKG_CONFIG) --variable=archives libtam-tui 2>/dev/null)
 endif
 
 CFLAGS ?= -O2 -g
 override CFLAGS += -std=c17 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wvla \
 	-D_GNU_SOURCE -D_POSIX_C_SOURCE=200809L -D_FILE_OFFSET_BITS=64 \
 	-DTAM_GIZA_VERSION='"$(VERSION)"' \
-	-Isrc/core $(LIBTAM_CFLAGS) -ffile-prefix-map=$(CURDIR)=. -MMD -MP
+	-Isrc/core -Isrc/tui $(LIBTAM_CFLAGS) $(LIBTAM_TUI_CFLAGS) -ffile-prefix-map=$(CURDIR)=. -MMD -MP
 
 CORE_SRCS = src/core/giza_model.c src/core/giza_format.c src/core/giza_store.c \
 	src/core/giza_query.c
 CORE_OBJS = $(patsubst src/%.c,$(B)/%.o,$(CORE_SRCS))
 CLI_SRCS = src/cli.c
 CLI_OBJS = $(patsubst src/%.c,$(B)/%.o,$(CLI_SRCS))
+TUI_SRCS = src/tui/giza_tui.c
+TUI_OBJS = $(patsubst src/%.c,$(B)/%.o,$(TUI_SRCS))
 MAIN_OBJ = $(B)/main.o
-TEST_NAMES = test_core test_query
+TEST_NAMES = test_core test_query test_tui
 TEST_BINS = $(addprefix $(B)/tests/,$(TEST_NAMES))
 LIBS = $(LIBTAM_LIBS)
 
@@ -80,12 +91,16 @@ $(B)/%.o: src/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-$(B)/tam-giza: $(MAIN_OBJ) $(CORE_OBJS) $(CLI_OBJS) $(LIBTAM_ARCHIVES)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(MAIN_OBJ) $(CORE_OBJS) $(CLI_OBJS) $(LIBS)
+$(B)/tam-giza: $(MAIN_OBJ) $(CORE_OBJS) $(CLI_OBJS) $(TUI_OBJS) $(LIBTAM_ARCHIVES) $(LIBTAM_TUI_ARCHIVES)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(MAIN_OBJ) $(CORE_OBJS) $(CLI_OBJS) $(TUI_OBJS) $(LIBTAM_TUI_LIBS) $(LIBS)
 
 $(B)/tests/%: tests/%.c $(CORE_OBJS) $(LIBTAM_ARCHIVES)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(CORE_OBJS) $(LIBS)
+
+$(B)/tests/test_tui: tests/test_tui.c $(CORE_OBJS) $(TUI_OBJS) $(LIBTAM_ARCHIVES) $(LIBTAM_TUI_ARCHIVES)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(CORE_OBJS) $(TUI_OBJS) $(LIBTAM_TUI_LIBS) $(LIBS)
 
 check:
 	+@$(RUN_SESSION) "tam-giza: check" $(MAKE) --no-print-directory _check
@@ -127,4 +142,4 @@ clean:
 _clean:
 	@$(RUN_STAGE) "Remove build output" rm -rf build
 
--include $(MAIN_OBJ:.o=.d) $(CORE_OBJS:.o=.d) $(CLI_OBJS:.o=.d)
+-include $(MAIN_OBJ:.o=.d) $(CORE_OBJS:.o=.d) $(CLI_OBJS:.o=.d) $(TUI_OBJS:.o=.d)

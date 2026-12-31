@@ -439,6 +439,15 @@ static void test_conflict_detection_and_resolution(void) {
     free(disk_content);
     free(conflict_copy);
 
+    /* The sidecar must not break the next full load as a duplicate. */
+    {
+        giza_workspace_t again;
+        giza_workspace_init(&again);
+        CHECK(giza_workspace_load(dir, &again, &perr) == GIZA_OK);
+        CHECK(again.tasks_len == 1);
+        giza_workspace_free(&again);
+    }
+
     /* Resolution option 2: reload from disk. */
     CHECK(giza_task_reload(&loaded, t, &perr) == GIZA_OK);
     CHECK(!t->conflicted);

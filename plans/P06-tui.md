@@ -1,6 +1,6 @@
 # P06: Text mode (--tui) (0.1.2)
 
-- **Status:** in progress (2026-12-31)
+- **Status:** implemented (2026-12-31; awaiting Fred's trial for\n  acceptance)
 - **Phase:** PH02 (supporting plan for [P02-core-and-tui.md](P02-core-and-tui.md), milestone `0.1.2`)
 
 ## Goal
@@ -68,8 +68,11 @@ Architecture:
   `d` done, `x` cancel task (confirmed), `r` resume note,
   `B` body via `$EDITOR`, `R` reload, `Ctrl+F` search; view
   switching uses the standard list keys (`Alt+1`..`Alt+7`,
-  `Alt+n`/`Alt+p`, tabs strip). Shared keys come from
-  `tam_tui_actions_add_app`/`add_list` and are not redefined.
+  `Alt+n`/`Alt+p`, tabs strip). The shared app keys (guide, quit,
+  commands, cancel, pause) are declared with the standard action
+  ids (`guidance`, `execute`, ...) as `tam-view` does, so user key
+  files and `--binds` agree with the standard Ctrl map; the list
+  keys come from `tam_tui_actions_add_list`.
 
 ## Dependencies
 

@@ -3,10 +3,12 @@
 Project management for a solopreneur or a small business, in text and in
 a window.
 
-- **Current version:** 0.1.1 on `dev` (PH02 0.1.1 query engine & CLI done; next 0.1.2)
+- **Current version:** 0.1.2 on `dev` (PH02 0.1.2 `--tui` implemented;
+  awaiting Fred's trial; next PH03 0.2.0)
 - **Progress:** 1 of 4 phases done; PH02 (core and text mode) is in
   progress with 0.1.0 (core data model, plain-text storage, atomic
-  save and recovery tests) and 0.1.1 (query engine and CLI) done.
+  save and recovery tests) and 0.1.1 (query engine and CLI) done;
+  0.1.2 text mode is implemented and awaits Fred's trial.
 - **Versioning:** 0.0.x is research and documents; each later phase
   takes a minor version range, and each milestone a minor version.
 
@@ -55,7 +57,7 @@ a window.
 | --- | --- | --- |
 | 0.1.0 | Core data model, plain-text storage, atomic save and recovery tests | Done (2026-12-30) |
 | 0.1.1 | Query engine (Inbox, Today, Next, Waiting, Search) and CLI | Done (2026-12-31) |
-| 0.1.2 | `--tui` on libtam-tui, keybindings and trial dataset | Planned |
+| 0.1.2 | `--tui` on libtam-tui, keybindings and trial dataset | Implemented (2026-12-31; awaiting Fred's trial) |
 
 ### Phase PH03: Window mode (0.2.x) — [P03-window-mode.md](plans/P03-window-mode.md)
 
