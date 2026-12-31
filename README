@@ -1,0 +1,85 @@
+TAM-GIZA - PROJECT MANAGEMENT FOR TAMLINUX
+
+tam-giza helps a solopreneur or a small business manage its projects:
+what has to be done, by whom, by when, and how far along it is. It is
+written in C17 and depends on nothing but the C library, libtam and
+tam-atom, all linked in statically.
+
+Follows the tam-idol 1.17.1 standard.
+
+There is no code yet. Version 0.0.0 is the repository and the plan.
+
+
+WHY
+
+  Project management programs are mostly web services: a subscription,
+  an account, a browser tab and someone else's server holding your
+  plans. A person or a small business needs something smaller: a fast
+  program on their own computer that keeps their projects in files they
+  own, works offline, and gets out of the way.
+
+
+WHAT IT WILL DO
+
+  The research report in ideas/ and plan P01 settle the details. The
+  aim is:
+
+  - projects with tasks, milestones, deadlines and priorities
+  - the people who do the work, for one person or a small team
+  - what is late, what is next, and what is blocked, at a glance
+  - time spent, clients and reports, for a business that bills
+
+  Projects are kept in plain text files that people can read and Git
+  can compare. There is no server, no account and no daemon.
+
+
+MODES
+
+  The same program runs in two ways, as tam-view and tam-edit do:
+
+    tam-giza --tui    text, in tam-balm or any terminal
+    tam-giza --gui    a window on tam-pane, drawn with tam-atom
+
+  The menus will start it in the mode named in their settings, for
+  example:
+
+    tam-giza = tui
+
+
+BUILDING
+
+  Nothing to build yet. When code arrives it will follow the Tamlinux
+  Make standard:
+
+    make              build build/tam-giza
+    make test         run the tests
+    make install      install under PREFIX (default $HOME/.local)
+    make uninstall    remove what make install installed
+    make clean        remove build output
+
+  It will need a C17 compiler, Make, libtam with libtam-tui, and
+  tam-atom.
+
+
+WHERE THINGS ARE
+
+  arch/            architecture: principles now, the design to come
+  bugs/            one record per bug (B1, B2, ...)
+  ideas/           the research report and notes on other programs
+  keys/            keybindings (tam-idol standard)
+  plans/           one plan per work phase (P01, P02, ...)
+  reviews/         one record per review (R1, R2, ...)
+  work/            WHATNOW (read it first: what is next) and one record
+                   per work session (W1, W2, ...)
+  tools/           helper scripts for developing tam-giza
+  ROADMAP.md       phases and milestones with their version numbers
+  UPSTREAM.md      every piece of code we took from another project
+  AI-BLAME.md      how AI work is recorded here
+  COPYRIGHT        copyright and license notices
+  LICENSE          GNU General Public License, version 3
+
+
+LICENSE
+
+  tam-giza is free software under the GNU General Public License,
+  version 3 or later. See COPYRIGHT.

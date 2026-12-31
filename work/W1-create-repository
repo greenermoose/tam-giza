@@ -1,0 +1,42 @@
+W1 CREATE THE REPOSITORY
+
+Date: 2026-12-30
+AI harness: agy 1.6.6
+AI model: claude-opus-5.5-medium
+
+GUIDANCE
+
+  Fred: "Create a repo called tam-giza for a project management
+  program. Follow the tam-idol standard. I have a research report for
+  ideas that I will be adding to the ideas/ folder. Our project
+  management program will help a solopreneur or a small business
+  manage projects. Like everything else we write, our program will be
+  written in C and have no dependencies other than the system C library
+  and our libtam. It will work in TUI and GUI modes with tam-balm and
+  tam-pane. Ask if you have any questions."
+
+  Fred's answers: use tam-atom for --gui, like tam-view and tam-edit;
+  the standard scaffold only, with no code yet; create the GitHub
+  repository and push dev.
+
+DONE
+
+  - The tam-idol 1.17.1 standard set: COPYRIGHT, LICENSE, AI-BLAME.md,
+    UPSTREAM.md, .gitignore, every README-<folder>, tools/
+    pull-references and an empty ideas/sources, copied from tam-idol
+    with tam-giza's own IN THIS REPOSITORY sections.
+  - README, VERSION 0.0.0, ROADMAP.md (PH01, with PH02 to PH04 as a
+    draft), plans/P01-research-and-requirements.md,
+    arch/principles.md and a keys/keybindings.md stub.
+  - tam-idol's tools/idol-check passes.
+
+FAILED
+
+  - tam-work begin refused to claim in the new repository before its
+    first commit (no HEAD). The repository was new and empty, so the
+    claim was taken after the first commit.
+
+HANDOFF
+
+  - Wait for the research report in ideas/, then do P01's 0.0.1 and
+    0.0.2: ideas notes, synthesis, requirements and the PH02 plan.

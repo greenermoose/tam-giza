@@ -1,0 +1,40 @@
+WHATNOW
+
+What tam-giza is doing now and what comes next. Read this first;
+revise it at the end of every session (work/README-work).
+
+Updated: 2026-12-30, with W1
+
+STATE
+
+  Version 0.0.0 on dev. The repository follows the tam-idol 1.17.1
+  standard and has no code. README, ROADMAP.md, plans/P01 and
+  arch/principles.md set out what tam-giza is: project management for
+  a solopreneur or small business, in C17 on libtam and tam-atom, with
+  --tui and --gui modes (W1).
+
+NEXT
+
+  1. Read Fred's research report in ideas/ when it arrives. Write one
+     ideas/<project>.md per program it covers (ideas/README-ideas
+     format, verdict on each idea) and ideas/synthesis.md. List any
+     reference clones in ideas/sources. Update README-ideas' IN THIS
+     REPOSITORY section. That is 0.0.1 (plans/P01).
+  2. Write arch/requirements.md, draft arch/data-model.md and
+     arch/file-format.md, write the PH02 plan and revise ROADMAP.md.
+     That is 0.0.2.
+
+WAITING FOR FRED
+
+  The research report for ideas/.
+  The open points in plans/P01: version 1's features, where billing
+  belongs, and whether people share a project file.
+
+WATCH OUT
+
+  ROADMAP.md's later phases (PH02 to PH04) are a draft, not
+  decisions; each becomes a phase when it has a plan.
+  tam-giza is not in any Tamlinux candidate; that takes Fred's
+  "Include".
+  Run tam-idol's tools/idol-check on this repository after any change
+  to the standard set.
