@@ -3,29 +3,32 @@ WHATNOW
 What tam-giza is doing now and what comes next. Read this first;
 revise it at the end of every session (work/README-work).
 
-Updated: 2026-12-30, with W2
+Updated: 2026-12-30, with W3
 
 STATE
 
-  Version 0.0.0 on dev. Fred's catalog and CSV are in ideas/. Project
-  notes cover the catalog and additional local-file comparisons.
-  ideas/synthesis.md ranks proposals and gives a small trial project.
-  Upstream evidence is recorded. The programs have had no runtime
-  trial in this session.
+  Version 0.0.2 on dev (no code yet). Milestone 0.0.1 (Ideas) is done.
+  Milestone 0.0.2 (Requirements) is drafted with arch/requirements.md,
+  arch/data-model.md, arch/file-format.md, and phase plans P02 to P04,
+  incorporating Fred's 2026-12-30 decisions on v1 scope, bookkeeping
+  boundary, and single-user plain-text storage.
 
 NEXT
 
-  1. Review ideas/synthesis.md for P01. Verify starter claims and
-     exact upstream editions when a proposal relies on them.
-  2. After deciding the requirements, draft the model, format and
-     later phase plans as described in the P01 research plan.
+  1. After Fred approves arch/requirements.md and
+     plans/P02-core-and-tui.md, mark P01 done and start PH02 (0.1.0):
+     Makefile to the Tamlinux Make standard, src/core/ data model,
+     plain-text parser/writer with unknown-field preservation, atomic
+     saves, conflict detection, and tests/test_core.c.
 
 WAITING FOR FRED
 
-  P01's open points about the first release, project sharing and
-  the billing boundary.
+  Approval of arch/requirements.md and plans/P02-core-and-tui.md to
+  close P01 and begin PH02 (0.1.0).
 
 WATCH OUT
 
-  Version and milestone changes follow the P01 acceptance steps.
-  Inclusion in a Tamlinux candidate takes Fred's "Include".
+  No external libraries beyond C17, libtam (with libtam-tui), and
+  tam-atom, all linked statically. Scripts and CLI tests use Lua 5.5,
+  never Python. Inclusion in a Tamlinux candidate takes Fred's
+  "Include".

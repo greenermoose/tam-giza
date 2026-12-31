@@ -8,7 +8,7 @@ Odoo is a Python and JavaScript business suite with an LGPL Community core and p
 
 - **Consider.** Distinguish costs from revenue and actuals from planned values. The profitability dashboard can use one timesheet to derive both an internal cost and customer billing information.
 - **Consider.** Start with handoff links and explicit IDs for existing sales or bookkeeping records. Project profitability depends on consistently linking source records to a project.
-- **Consider.** If client views come later, make visibility testable at the individual task level.
+- **Adopt (P04, 0.3.2).** If client views come later, make visibility testable at the individual task level.
 
 ## Things to avoid
 

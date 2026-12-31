@@ -6,7 +6,7 @@ Text-based Ruby scheduler (GPL-2.0) for tasks, allocations, constraints and gene
 
 ## Ideas worth taking
 
-- **Consider.** Keep original commitments and current forecasts available simultaneously. TaskJuggler demonstrates a plan scenario and a derived scenario with only changed inputs specified.
+- **Adopt (P04, 0.3.0).** Keep original commitments and current forecasts available simultaneously. TaskJuggler demonstrates a plan scenario and a derived scenario with only changed inputs specified.
 - **Consider.** Show provenance for a date. Users should distinguish a manual commitment, a forecast from a predecessor, and work already performed.
 - **Consider.** Separate schedule inputs from generated reports. A useful comparison can start with planned and current milestone dates before introducing resource allocation.
 

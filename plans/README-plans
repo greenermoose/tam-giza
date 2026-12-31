@@ -39,5 +39,6 @@ KEEPING PLANS CURRENT
 IN THIS REPOSITORY
 
   PH01 / P01-research-and-requirements.md   Research and requirements
-
-  PH02 to PH04 in ROADMAP.md are a draft and have no plans yet.
+  PH02 / P02-core-and-tui.md                Core and text mode
+  PH03 / P03-window-mode.md                 Window mode
+  PH04 / P04-small-business.md              Small-business features

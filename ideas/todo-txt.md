@@ -7,7 +7,7 @@ Plain-text task convention with an open-source Bash CLI (GPL-3.0). Evidence is f
 ## Ideas worth taking
 
 - **Consider.** Keep quick capture readable as prose and let optional tags mark projects and working contexts. A phone-call context can group calls across unrelated projects.
-- **Consider.** Offer simple line-based import as an on-ramp. Show which lines provide priority, project and dates and where extrapolation would introduce ambiguity.
+- **Adopt (P04, 0.3.2).** Offer simple line-based import as an on-ramp. Show which lines provide priority, project and dates and where extrapolation would introduce ambiguity.
 
 ## Things to avoid
 

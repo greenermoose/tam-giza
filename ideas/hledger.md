@@ -6,8 +6,8 @@ Open-source plain-text accounting application. This is an adjacent comparison fo
 
 ## Ideas worth taking
 
-- **Consider.** Preview converted rows before writing them. Keep the mapping from external CSV fields reviewable so a user can identify a misread date or unit.
-- **Consider.** Use stable source entry IDs when available. hledger explains why a date-based checkpoint for overlapping imports cannot reliably deduplicate arbitrary records. Test equal timestamps and retried imports explicitly.
+- **Adopt (P04, 0.3.2).** Preview converted rows before writing them. Keep the mapping from external CSV fields reviewable so a user can identify a misread date or unit.
+- **Adopt (P04, 0.3.1).** Use stable source entry IDs when available. hledger explains why a date-based checkpoint for overlapping imports cannot reliably deduplicate arbitrary records. Test equal timestamps and retried imports explicitly.
 
 ## Things to avoid
 

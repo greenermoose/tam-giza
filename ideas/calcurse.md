@@ -6,8 +6,8 @@ BSD-licensed terminal calendar and task list written in C. Evidence is from the 
 
 ## Ideas worth taking
 
-- **Consider.** Show upcoming commitments and tasks in a compact keyboard interface. Export filtered agendas through a stable command that can be used from scripts.
-- **Consider.** Make the normal display useful at terminal sizes where a full-width timeline will not fit.
+- **Adopt (P02, 0.1.x).** Show upcoming commitments and tasks in a compact keyboard interface. Export filtered agendas through a stable command that can be used from scripts.
+- **Adopt (P02, 0.1.2).** Make the normal display useful at terminal sizes where a full-width timeline will not fit.
 
 ## Things to avoid
 

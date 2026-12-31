@@ -6,7 +6,7 @@ PHP board application (MIT). The documented transitions, task limits and analyti
 
 ## Ideas worth taking
 
-- **Consider.** Show work in progress as a count against a limit. A visible warning gives a solo operator a prompt to finish existing work before pulling more.
+- **Adopt (P02, 0.1.x).** Show work in progress as a count against a limit. A visible warning gives a solo operator a prompt to finish existing work before pulling more.
 - **Consider.** Retain dated moves when history is required. Kanboard uses column transitions for cumulative flow and distinguishes start-to-finish cycle time from creation-to-finish lead time.
 - **Consider.** Treat event-triggered recurrence separately from date recurrence. Kanboard can duplicate a card on a board event, which fits reorder and replenishment workflows.
 

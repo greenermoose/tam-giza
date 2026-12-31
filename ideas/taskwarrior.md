@@ -6,8 +6,8 @@ Personal CLI task engine (MIT). The upstream task representation and export docs
 
 ## Ideas worth taking
 
-- **Consider.** Give tasks persistent IDs and use short row numbers as UI handles. Keep links, import matching and external references on persistent IDs even when a report reorders rows.
-- **Consider.** Distinguish due dates, scheduled dates and wait-until dates. Derive blocked and ready views from explicit relationships and dates. A hidden task needs a discoverable waiting view.
+- **Adopt (P02, 0.1.0).** Give tasks persistent IDs and use short row numbers as UI handles. Keep links, import matching and external references on persistent IDs even when a report reorders rows.
+- **Adopt (P02, 0.1.x).** Distinguish due dates, scheduled dates and wait-until dates. Derive blocked and ready views from explicit relationships and dates. A hidden task needs a discoverable waiting view.
 - **Consider.** Provide filtered JSON export and keep computed values identified as such. Taskwarrior exports display IDs and urgency even though they are derived.
 
 ## Things to avoid

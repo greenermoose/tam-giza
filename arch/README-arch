@@ -29,7 +29,11 @@ KEEPING IT TRUE
 
 IN THIS REPOSITORY
 
-  principles.md   the design rules: one core with --tui and --gui front
-                  ends, plain-text data, C17 on libtam and tam-atom
-
-  The design (requirements, data model, file format) comes in PH01.
+  principles.md    the design rules: one core with --tui and --gui front
+                   ends, plain-text data, C17 on libtam and tam-atom
+  requirements.md  who uses tam-giza, version 1 scope, PH04 boundaries,
+                   and the acceptance trial dataset
+  data-model.md    in-memory C17 structures, states, derived views, and
+                   invariants owned by src/core/
+  file-format.md   plain-text directory layout, record syntax, atomic
+                   writes, conflict detection, and schema versioning

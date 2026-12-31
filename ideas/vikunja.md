@@ -6,8 +6,8 @@ Go and Vue project/task web app (AGPL community code with a separate Pro feature
 
 ## Ideas worth taking
 
-- **Consider.** Expose a cross-project view as a saved filter. Use project names in its rows to preserve context, and exercise date filters across midnight and archived projects.
-- **Consider.** Keep a portable calendar task export in view. Vikunja documents CalDAV access and exposes saved filter lists through the protocol. An export-first test can establish which dates and task properties travel reliably.
+- **Adopt (P02, 0.1.x).** Expose a cross-project view as a saved filter. Use project names in its rows to preserve context, and exercise date filters across midnight and archived projects.
+- **Adopt (P04, 0.3.2).** Keep a portable calendar task export in view. Vikunja documents CalDAV access and exposes saved filter lists through the protocol. An export-first test can establish which dates and task properties travel reliably.
 
 ## Things to avoid
 

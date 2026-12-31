@@ -6,7 +6,7 @@ PHP project and goal tracker with an AGPL core and separately licensed plugins. 
 
 ## Ideas worth taking
 
-- **Consider.** Keep the expected outcome visible next to milestones and tasks. A brief project-purpose field and a milestone’s acceptance criterion supply that context without a strategy hierarchy.
+- **Adopt (P04, 0.3.0).** Keep the expected outcome visible next to milestones and tasks. A brief project-purpose field and a milestone’s acceptance criterion supply that context without a strategy hierarchy.
 - **Consider.** Distinguish outcomes measured outside the project from completion counts. Finishing a grant milestone does not establish how many families were served.
 - **Consider.** Offer a review view with recent progress, current work and items needing attention. Keep each summary linked to the underlying tasks.
 

@@ -1,7 +1,7 @@
 # P01: Research and requirements
 
-- **Status:** in progress, 0.0.0 (repository created; waiting for the
-  research report)
+- **Status:** in progress, 0.0.2 (0.0.1 done; 0.0.2 requirements and
+  plans drafted, awaiting Fred's approval)
 - **Phase:** PH01
 
 ## Goal
@@ -19,6 +19,17 @@ write the requirements and the plans that turn them into tam-giza.
   (`--gui`, on tam-pane).
 - 2026-12-30, Fred: this repository starts with the tam-idol standard
   set only, at 0.0.0, and is published on GitHub on `dev`.
+- 2026-12-30, Fred: version 1 (`PH02` + `PH03`) targets the core
+  personal/small-job loop: inbox capture, projects, tasks with stable
+  IDs, Today/Next/Waiting views, distinct due/scheduled/wait-until
+  dates, blocking links, resume notes, and an advisory WIP warning.
+- 2026-12-30, Fred: `tam-giza` tracks correctable time intervals in
+  `PH04` and exports dated CSV/JSON to Tamlinux's planned bookkeeping
+  software; invoicing, rates, taxes and payments stay in bookkeeping.
+- 2026-12-30, Fred: version 1 uses single-user local plain-text files
+  (Git-friendly layout, atomic saves, visible conflict handling),
+  reserving `assignee` and `client` fields for `PH04` read-only client
+  reports; no server or multi-user permissions in version 1.
 
 ## Versions
 
@@ -27,27 +38,32 @@ write the requirements and the plans that turn them into tam-giza.
 - The tam-idol 1.17.1 standard set, README, ROADMAP.md, this plan,
   `arch/principles.md` and a `keys/keybindings.md` stub.
 
-### 0.0.1 Ideas
+### 0.0.1 Ideas (done 2026-12-30)
 
-- Fred adds his research report to `ideas/`.
-- One `ideas/<project>.md` per program the report covers, in the
-  `ideas/README-ideas` format, with a verdict on each idea.
-- `ideas/synthesis.md` gathers the best ideas by topic.
-- List any reference clones in `ideas/sources`.
+- Fred added `ideas/open-source-project-management-programs-2026-12-30.md`
+  and its 52-row companion CSV.
+- 60 `ideas/<project>.md` notes cover every catalog entry plus local-
+  file comparisons in the `ideas/README-ideas` format, with verdicts
+  linking adopted ideas to `P02`, `P03`, or `P04`.
+- `ideas/synthesis.md` gathers the best ideas by topic and defines the
+  shared trial dataset.
+- `ideas/sources` checked (no reference clones needed yet).
 
-### 0.0.2 Requirements
+### 0.0.2 Requirements (drafted 2026-12-30; awaiting Fred's approval)
 
-- `arch/requirements.md`: who uses tam-giza, what they do with it, and
-  what version 1 must and must not do.
-- `arch/data-model.md` and `arch/file-format.md` drafts.
-- Plans for PH02 to PH04, and a revised ROADMAP.md.
+- [arch/requirements.md](../arch/requirements.md): users, v1 must-have
+  and must-not-have scope, `PH04` boundaries, and trial dataset.
+- [arch/data-model.md](../arch/data-model.md) and
+  [arch/file-format.md](../arch/file-format.md).
+- Phase plans [P02](P02-core-and-tui.md), [P03](P03-window-mode.md)
+  and [P04](P04-small-business.md), and revised [ROADMAP.md](../ROADMAP.md).
 
 ## Acceptance
 
-- `tools/idol-check` (from tam-idol) passes.
+- `tools/idol-check` (from tam-idol) passes. (Passed 2026-12-30.)
 - Every idea in the report has a verdict, and every adopted idea has a
-  place in a plan.
-- Fred approves the requirements and the PH02 plan.
+  place in a plan. (Done 2026-12-30.)
+- Fred approves the requirements and the PH02 plan. (Waiting for Fred.)
 
 ## Dependencies
 
@@ -58,13 +74,11 @@ None added. The program's dependencies are set out in
 
 - Scope creep: project management programs grow into everything.
   Version 1 is small on purpose; anything else goes to a later phase.
-- Overlap with Tamlinux's planned bookkeeping software: billing and
-  invoices may belong there. Settle where the line is in 0.0.2.
+- Overlap with Tamlinux's planned bookkeeping software: settled on
+  2026-12-30 — time intervals and dated CSV/JSON export live in `PH04`;
+  invoicing, rates, taxes and payments live in bookkeeping.
 
 ## Open points
 
-- Which features version 1 must have (waits for the report).
-- Whether time tracking and invoicing belong in tam-giza or in the
-  bookkeeping program.
-- Whether several people share one project file, and how (Git, a shared
-  folder, or not at all in version 1).
+None. All three initial open points were decided by Fred on 2026-12-30.
+PH01 closes once Fred approves `arch/requirements.md` and `P02`.

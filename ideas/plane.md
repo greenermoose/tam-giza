@@ -6,9 +6,9 @@ TypeScript and Python open-core work tracker with an AGPL community repository. 
 
 ## Ideas worth taking
 
-- **Consider.** Give incoming work a review queue. Accept, defer with a review date, decline, and mark duplicate are clearer outcomes than leaving every request in the active backlog.
+- **Adopt (P02, 0.1.x).** Give incoming work a review queue. Accept, defer with a review date, decline, and mark duplicate are clearer outcomes than leaving every request in the active backlog.
 - **Consider.** Link duplicate requests to the accepted task so evidence and requester context survive. One title should suffice for capture, with details added while clarifying.
-- **Consider.** Use one owning project and let views, labels and optional sets cut across it. Plane explicitly distinguishes project ownership from membership in several modules.
+- **Adopt (P02, 0.1.x).** Use one owning project and let views, labels and optional sets cut across it. Plane explicitly distinguishes project ownership from membership in several modules.
 
 ## Things to avoid
 

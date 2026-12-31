@@ -3,9 +3,11 @@
 Project management for a solopreneur or a small business, in text and in
 a window.
 
-- **Current version:** 0.0.0 on `dev` (repository only, no code)
-- **Progress:** 0 of 1 phases done; PH01 (research and requirements) is
-  in progress, waiting for Fred's research report in `ideas/`.
+- **Current version:** 0.0.2 on `dev` (research, requirements and phase
+  plans drafted; no code yet)
+- **Progress:** 0 of 4 phases done; PH01 (research and requirements) has
+  0.0.1 done and 0.0.2 drafted, awaiting Fred's approval of
+  `arch/requirements.md` and `P02`.
 - **Versioning:** 0.0.x is research and documents; each later phase
   takes a minor version range, and each milestone a minor version.
 
@@ -14,6 +16,9 @@ a window.
 | Phase | Versions | Goal | Plan | Status |
 | --- | --- | --- | --- | --- |
 | PH01 | 0.0.x | Research and requirements | [P01-research-and-requirements.md](plans/P01-research-and-requirements.md) | In progress |
+| PH02 | 0.1.x | Core and text mode (`--tui`) | [P02-core-and-tui.md](plans/P02-core-and-tui.md) | Planned |
+| PH03 | 0.2.x | Window mode (`--gui`) | [P03-window-mode.md](plans/P03-window-mode.md) | Planned |
+| PH04 | 0.3.x | Small-business features | [P04-small-business.md](plans/P04-small-business.md) | Planned |
 
 ## Decided
 
@@ -22,6 +27,18 @@ a window.
   `--gui` is a tam-atom window on tam-pane, as tam-view and tam-edit do.
 - 2026-12-30: The repository starts with the standard set only, at
   0.0.0; code waits for the requirements.
+- 2026-12-30: Version 1 (`PH02` + `PH03`) covers the core personal and
+  small-job loop: inbox capture, projects, tasks with stable IDs,
+  Today/Next/Waiting views, distinct due/scheduled/wait-until dates,
+  blocking links, resume notes, and an advisory WIP warning.
+- 2026-12-30: Time tracking (correctable intervals with dated CSV/JSON
+  export) lives in `PH04`; invoicing, rates, taxes and payments belong
+  in Tamlinux's planned bookkeeping software.
+- 2026-12-30: Version 1 uses single-user local plain-text files
+  (Git-friendly one-record-per-file layout, atomic saves, visible
+  conflict detection), reserving `assignee` and `client` fields for
+  `PH04` read-only client reports; no server or multi-user permissions
+  in version 1.
 
 ## Phases and milestones
 
@@ -30,19 +47,31 @@ a window.
 | Version | Milestone | Status |
 | --- | --- | --- |
 | 0.0.0 | Repository to the tam-idol standard | Done (2026-12-30) |
-| 0.0.1 | Ideas notes and synthesis from the research report | Planned |
-| 0.0.2 | Requirements and the plans for PH02 to PH04 | Planned |
+| 0.0.1 | Ideas notes and synthesis from the research report | Done (2026-12-30) |
+| 0.0.2 | Requirements, data model, file format and plans for PH02 to PH04 | Drafted (2026-12-30; awaiting Fred's approval) |
 
-## Later phases (draft)
+### Phase PH02: Core and text mode (0.1.x) — [P02-core-and-tui.md](plans/P02-core-and-tui.md)
 
-A draft, not decisions, to revise after the ideas report. Each becomes a
-phase in the tables above when P01 writes its plan.
+| Version | Milestone | Status |
+| --- | --- | --- |
+| 0.1.0 | Core data model, plain-text storage, atomic save and recovery tests | Planned |
+| 0.1.1 | Query engine (Inbox, Today, Next, Waiting, Search) and CLI | Planned |
+| 0.1.2 | `--tui` on libtam-tui, keybindings and trial dataset | Planned |
 
-| Phase | Versions | Goal | First milestone |
-| --- | --- | --- | --- |
-| PH02 | 0.1.x | Core and text mode | 0.1.0: data model, plain-text file format, projects and tasks in `--tui` |
-| PH03 | 0.2.x | Window mode | 0.2.0: the same core in a tam-atom window with `--gui` |
-| PH04 | 0.3.x | Small-business features | 0.3.0: time, clients, reports and exports, in the order the report suggests |
+### Phase PH03: Window mode (0.2.x) — [P03-window-mode.md](plans/P03-window-mode.md)
+
+| Version | Milestone | Status |
+| --- | --- | --- |
+| 0.2.0 | `--gui` on tam-atom with shared core, keys and live reload | Planned |
+| 0.2.1 | Cross-mode parity (`--tui` and `--gui`) and craft | Planned |
+
+### Phase PH04: Small-business features (0.3.x) — [P04-small-business.md](plans/P04-small-business.md)
+
+| Version | Milestone | Status |
+| --- | --- | --- |
+| 0.3.0 | Milestones (baseline vs forecast) and explicit recurrence | Planned |
+| 0.3.1 | Correctable time ledger and bookkeeping CSV/JSON export | Planned |
+| 0.3.2 | Scoped client status reports and `todo.txt` / `VTODO` interchange | Planned |
 
 ## How a milestone is done
 

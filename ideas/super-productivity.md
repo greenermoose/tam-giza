@@ -6,7 +6,7 @@ Local-capable task planner and timer (MIT). The integration guide describes offl
 
 ## Ideas worth taking
 
-- **Consider.** Keep daily execution together with time entry. Make it fast to move a captured item into today's work and start timing it from the same view.
+- **Adopt (P04, 0.3.1).** Keep daily execution together with time entry. Make it fast to move a captured item into today's work and start timing it from the same view.
 - **Consider.** Represent external issues with provider and stable remote ID. Keep local work usable offline and show whether imported state may be stale.
 - **Consider.** Separate secrets from ordinary project files and exports. The documented inclusion of provider tokens in optional backup and sync illustrates why that boundary matters.
 

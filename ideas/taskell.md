@@ -6,8 +6,8 @@ Archived BSD-3-Clause Haskell terminal Kanban with Markdown board files. Evidenc
 
 ## Ideas worth taking
 
-- **Consider.** Make the raw project text legible in an ordinary editor. taskell illustrates a useful fallback when the original binary or integrations stop being maintained.
-- **Consider.** Canonicalize timestamps and formatting so moving between time zones or machines does not rewrite unrelated lines.
+- **Adopt (P02, 0.1.0).** Make the raw project text legible in an ordinary editor. taskell illustrates a useful fallback when the original binary or integrations stop being maintained.
+- **Adopt (P02, 0.1.0).** Canonicalize timestamps and formatting so moving between time zones or machines does not rewrite unrelated lines.
 
 ## Things to avoid
 

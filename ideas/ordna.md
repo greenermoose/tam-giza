@@ -6,8 +6,8 @@ Local-first Git-backed board with terminal, browser and command interfaces. The 
 
 ## Ideas worth taking
 
-- **Consider.** Use a task file with a stable ID for whole-record recovery and low-conflict diffs. Compare two different-task edits with a concurrent edit to the same task.
-- **Consider.** Prefer one plain default storage contract. Ordna's comparison shows that Git-backed alternatives trade off per-task history, storage and how changes travel.
+- **Adopt (P02, 0.1.0).** Use a task file with a stable ID for whole-record recovery and low-conflict diffs. Compare two different-task edits with a concurrent edit to the same task.
+- **Adopt (P02, 0.1.0).** Prefer one plain default storage contract. Ordna's comparison shows that Git-backed alternatives trade off per-task history, storage and how changes travel.
 
 ## Things to avoid
 

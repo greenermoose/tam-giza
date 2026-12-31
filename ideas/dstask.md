@@ -6,9 +6,9 @@ Small Go terminal task manager with Git-backed data and Markdown notes per task 
 
 ## Ideas worth taking
 
-- **Consider.** Keep a task’s working notes alongside its structured fields. The note offers a place for a short resume cue and procedural checklist without promoting each line to a task.
+- **Adopt (P02, 0.1.x).** Keep a task’s working notes alongside its structured fields. The note offers a place for a short resume cue and procedural checklist without promoting each line to a task.
 - **Consider.** Let an active context filter display and supply capture defaults. Show the inherited project and tags at the point of capture so a stale context is easy to notice.
-- **Consider.** Keep unrelated records in separate merge units. Test conflicting edits to the same record separately from edits to different tasks.
+- **Adopt (P02, 0.1.0).** Keep unrelated records in separate merge units. Test conflicting edits to the same record separately from edits to different tasks.
 
 ## Things to avoid
 

@@ -8,7 +8,7 @@ Distributed version control with tickets and wiki in the project repository (BSD
 
 - **Consider.** Explore a portable project backup that retains history and reference material. Fossil derives searchable ticket views from the changes stored in the repository.
 - **Consider.** If attributable change history becomes necessary, decide which values append and which replace. Fossil uses that distinction for comments and status respectively.
-- **Consider.** Keep record IDs independent of file location and title so links survive moves and renames.
+- **Adopt (P02, 0.1.0).** Keep record IDs independent of file location and title so links survive moves and renames.
 
 ## Things to avoid
 

@@ -6,23 +6,33 @@ due or blocked, and leave enough context to resume later. A project report
 and a time export extend that workflow to client work while keeping the
 working files local.
 
-These are proposals for [P01](../plans/P01-research-and-requirements.md).
-The supplied catalog and companion CSV, named
-`open-source-project-management-programs-2026-12-30`, provide the broader
-market coverage. The linked project notes check specific behaviors
-against upstream documentation and repositories. Product editions vary.
-No programs were installed or run, and no upstream code was taken.
+These design choices implement Fred's 2026-12-30 decisions in
+[P01](../plans/P01-research-and-requirements.md) and map to
+[P02](../plans/P02-core-and-tui.md), [P03](../plans/P03-window-mode.md)
+and [P04](../plans/P04-small-business.md). The supplied catalog and
+companion CSV, named `open-source-project-management-programs-2026-12-30`,
+provide the broader market coverage (including §8's checklist, §9.2's
+partial-verification register, and Appendix A's Tamlinux implications).
+The linked project notes check specific behaviors against upstream
+documentation and repositories. Product editions vary, and the starter
+note (`projectpier.md`) is not relied upon for any adopted design. No
+programs were installed or run, and no upstream code was taken.
 
-## First to prototype
+## First to prototype (P02 / 0.1.x and P03 / 0.2.x)
 
-| Idea | Proposed behavior | Acceptance example | Evidence |
-| --- | --- | --- | --- |
-| Capture now, clarify later | Require only a title in the inbox. In review, link duplicates, defer to a visible date, or assign an owner and next action. Keep a short resume note on the task. | Capture a request, defer it, find it in review, and file it under a project without changing its identity. | [Org mode](org-mode.md), [Plane](plane.md), [dstask](dstask.md), [Super Productivity](super-productivity.md) |
-| One record across views | Start with a single owning project, stable task IDs and cross-project queries. Today, Next and Waiting share the same task records. Keep project context visible in aggregate views. | Edit a task from Today in the TUI and see the same change when opening the project in the GUI. A rename or refile preserves links. | [Taskwarrior](taskwarrior.md), [Vikunja](vikunja.md), [Plane](plane.md), [Taiga](taiga.md) |
-| Explain why work is unavailable | Distinguish intended start, due, and wait-until. Show the person or task holding up progress. Start with an advisory WIP warning and explicit transitions. | A task appears in Waiting with its reason, becomes actionable when its predecessor completes, and retains the originally promised due date. | [Taskwarrior](taskwarrior.md), [OpenProject](openproject.md), [Kanboard](kanboard.md) |
-| Make the files recoverable | Use readable, versioned records and deliberate migration. Test interrupted writes, round-trips and a clean restore early. Treat presentation and any searchable index as rebuildable. | Interrupt a save. The project reopens with either the old valid record or the complete new one. A restored copy preserves IDs, notes and links. | [taskell](taskell.md), [dstask](dstask.md), [Fossil](fossil.md), [Todoman](todoman.md), [Ordna](ordna.md) |
+| Idea | Proposed behavior | Target | Acceptance example | Evidence |
+| --- | --- | --- | --- | --- |
+| Capture now, clarify later | Require only a title in the inbox. In review, link duplicates, defer to a visible date, or assign a project and next action. Keep a short resume note on the task. | P02 (0.1.x) | Capture a request, defer it, find it in review, and file it under a project without changing its identity. | [Org mode](org-mode.md), [Plane](plane.md), [dstask](dstask.md), [Super Productivity](super-productivity.md) |
+| One record across views | Start with a single owning project, stable task IDs, free tags, and cross-project queries. Today, Next and Waiting share the same task records across `--tui`, `--gui`, and CLI subcommands. Keep project context visible in aggregate views. | P02 (0.1.x), P03 (0.2.x) | Edit a task from Today in the TUI and see the same change when opening the project in the GUI. A rename or refile preserves links. | [Taskwarrior](taskwarrior.md), [Vikunja](vikunja.md), [Plane](plane.md), [Taiga](taiga.md), [calcurse](calcurse.md) |
+| Explain why work is unavailable | Distinguish intended start (`scheduled`), `due`, and `wait_until`. Show the person or task holding up progress. Start with an advisory WIP warning, aging visibility, and explicit transitions. | P02 (0.1.x) | A task appears in Waiting with its reason, becomes actionable when its predecessor completes, and retains the originally promised due date. | [Taskwarrior](taskwarrior.md), [OpenProject](openproject.md), [Kanboard](kanboard.md) |
+| Make the files recoverable | Use readable, versioned one-record-per-file storage and deliberate migration. Test interrupted writes, round-trips, preserved unknown fields, conflict visibility, and a clean restore early. Treat any searchable index as rebuildable. | P02 (0.1.x) | Interrupt a save. The project reopens with either the old valid record or the complete new one. A restored copy preserves IDs, notes and links. | [taskell](taskell.md), [dstask](dstask.md), [Fossil](fossil.md), [Todoman](todoman.md), [Ordna](ordna.md), [BeautyTasks](beautytasks.md) |
 
-## Extend after the core is usable
+## Extend after the core is usable (P04 / 0.3.x)
+
+Reserved fields (`client`, `assignee`, `milestone`, `visibility`, `billable`)
+are carried in the core schema from `0.1.0` so these layers attach cleanly
+without breaking earlier files. Invoicing, rates, taxes and payments stay
+in Tamlinux's planned bookkeeping software.
 
 - **Planning and history.** A milestone needs a name, a date and a clear
   completion condition. Show original commitments separately from the
