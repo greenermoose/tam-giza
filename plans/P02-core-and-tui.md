@@ -1,6 +1,6 @@
 # P02: Core and text mode
 
-- **Status:** not started (approved 2026-12-30; ready for 0.1.0)
+- **Status:** in progress (0.1.0 done 2026-12-30; next 0.1.1)
 - **Phase:** PH02
 
 ## Goal

@@ -1,0 +1,604 @@
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <tam.h>
+
+#include "giza_format.h"
+#include "giza_model.h"
+#include "giza_store.h"
+
+static int g_failures = 0;
+
+#define CHECK(cond)                                                          \
+    do {                                                                     \
+        if (!(cond)) {                                                       \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);  \
+            g_failures++;                                                    \
+            return;                                                          \
+        }                                                                    \
+    } while (0)
+
+#define CHECK_EQ_STR(actual, expected)                                       \
+    do {                                                                     \
+        const char *a_ = (actual);                                           \
+        const char *e_ = (expected);                                         \
+        if (a_ == NULL || e_ == NULL || strcmp(a_, e_) != 0) {               \
+            fprintf(stderr, "FAIL %s:%d: got '%s', expected '%s'\n",         \
+                    __FILE__, __LINE__, a_ ? a_ : "(null)",                  \
+                    e_ ? e_ : "(null)");                                     \
+            g_failures++;                                                    \
+            return;                                                          \
+        }                                                                    \
+    } while (0)
+
+static bool make_temp_dir(char out[64]) {
+    snprintf(out, 64, "/tmp/tam-giza-test-XXXXXX");
+    return mkdtemp(out) != NULL;
+}
+
+static void remove_dir_recursive(const char *path) {
+    if (path == NULL || path[0] == '\0') {
+        return;
+    }
+    (void)tam_fs_remove_tree(AT_FDCWD, path);
+}
+
+static bool write_raw_file(const char *path, const char *content) {
+    return tam_fs_write_atomic(path, content, strlen(content), 0, 0644) >= 0;
+}
+
+static void test_date_and_id_validation(void) {
+    char now[21];
+
+    CHECK(giza_valid_key("title", 5));
+    CHECK(giza_valid_key("wait_until", 10));
+    CHECK(giza_valid_key("x_custom_2", 10));
+    CHECK(!giza_valid_key("", 0));
+    CHECK(!giza_valid_key("Title", 5));
+    CHECK(!giza_valid_key("1abc", 4));
+    CHECK(!giza_valid_key("a-b", 3));
+
+    CHECK(giza_valid_slug("harbor-roasters"));
+    CHECK(giza_valid_slug("proj-2026"));
+    CHECK(!giza_valid_slug(""));
+    CHECK(!giza_valid_slug("BadSlug"));
+    CHECK(!giza_valid_slug("../escape"));
+
+    CHECK(giza_valid_id("t-20261230-0001"));
+    CHECK(giza_valid_id("p_20261230_001"));
+    CHECK(!giza_valid_id(""));
+    CHECK(!giza_valid_id("bad/id"));
+
+    CHECK(giza_valid_date("2026-12-30"));
+    CHECK(giza_valid_date("2024-02-29"));
+    CHECK(giza_valid_date("2000-02-29"));
+    CHECK(!giza_valid_date("2026-02-29"));
+    CHECK(!giza_valid_date("1900-02-29"));
+    CHECK(!giza_valid_date("2026-13-01"));
+    CHECK(!giza_valid_date("2026-04-31"));
+    CHECK(!giza_valid_date("2026-12-3"));
+
+    CHECK(giza_valid_timestamp("2026-12-30T15:42:00Z"));
+    CHECK(!giza_valid_timestamp("2026-12-30T24:00:00Z"));
+    CHECK(!giza_valid_timestamp("2026-12-30 15:42:00Z"));
+    CHECK(!giza_valid_timestamp("2026-12-30T15:42:00"));
+
+    CHECK(giza_now_utc(now) == GIZA_OK);
+    CHECK(giza_valid_timestamp(now));
+}
+
+static void test_task_roundtrip_and_unknown_fields(void) {
+    const char *raw =
+        "# comment line in header\n"
+        "format: 1\n"
+        "id: t-20261230-0001\n"
+        "title: Send revised quote to Harbor Roasters\n"
+        "state: waiting\n"
+        "project: p-20261230-001\n"
+        "priority: high\n"
+        "scheduled: 2026-12-30\n"
+        "due: 2027-01-05\n"
+        "wait_until: 2027-01-02\n"
+        "waiting_on: Sam to confirm delivery dates\n"
+        "blocked_by: t-20261230-0002, t-20261230-0003\n"
+        "tags: quote, client\n"
+        "resume_note: Draft is in quotes/harbor-v2.md\n"
+        "assignee: alex\n"
+        "milestone: m-202701-001\n"
+        "visibility: client\n"
+        "billable: true\n"
+        "created_at: 2026-12-30T14:10:00Z\n"
+        "updated_at: 2026-12-30T15:42:00Z\n"
+        "x_first_custom: alpha value\n"
+        "x_second_custom: beta: with colon\n"
+        "---\n"
+        "Spoke with Sam on Tuesday.   \n"
+        "---\n"
+        "- standard 3-week schedule\n"
+        "- expedited 10-day schedule\n";
+
+    giza_task_t task;
+    giza_task_t reloaded;
+    giza_parse_err_t perr;
+    char *formatted = NULL;
+    size_t formatted_len = 0;
+
+    giza_task_init(&task);
+    CHECK(giza_parse_task(raw, strlen(raw), &task, &perr) == GIZA_OK);
+    CHECK_EQ_STR(task.id, "t-20261230-0001");
+    CHECK_EQ_STR(task.title, "Send revised quote to Harbor Roasters");
+    CHECK(task.state == GIZA_TASK_WAITING);
+    CHECK_EQ_STR(task.project_id, "p-20261230-001");
+    CHECK(task.priority == GIZA_PRIORITY_HIGH);
+    CHECK_EQ_STR(task.scheduled, "2026-12-30");
+    CHECK_EQ_STR(task.due, "2027-01-05");
+    CHECK_EQ_STR(task.wait_until, "2027-01-02");
+    CHECK_EQ_STR(task.waiting_on, "Sam to confirm delivery dates");
+    CHECK(task.blocked_by.len == 2);
+    CHECK_EQ_STR(task.blocked_by.items[0], "t-20261230-0002");
+    CHECK_EQ_STR(task.blocked_by.items[1], "t-20261230-0003");
+    CHECK(task.tags.len == 2);
+    CHECK_EQ_STR(task.tags.items[0], "quote");
+    CHECK_EQ_STR(task.tags.items[1], "client");
+    CHECK_EQ_STR(task.assignee, "alex");
+    CHECK_EQ_STR(task.milestone_id, "m-202701-001");
+    CHECK(task.visibility == GIZA_VISIBILITY_CLIENT);
+    CHECK(task.billable);
+    CHECK(task.unknown_fields.len == 2);
+    CHECK_EQ_STR(task.unknown_fields.items[0].key, "x_first_custom");
+    CHECK_EQ_STR(task.unknown_fields.items[0].value, "alpha value");
+    CHECK_EQ_STR(task.unknown_fields.items[1].key, "x_second_custom");
+    CHECK_EQ_STR(task.unknown_fields.items[1].value, "beta: with colon");
+
+    /* Structured edit should preserve unknown fields and exact body. */
+    CHECK(giza_task_set_state(&task, GIZA_TASK_DONE,
+                              "2026-12-30T18:00:00Z") == GIZA_OK);
+    CHECK_EQ_STR(task.completed_at, "2026-12-30T18:00:00Z");
+
+    CHECK(giza_format_task(&task, &formatted, &formatted_len) == GIZA_OK);
+    giza_task_init(&reloaded);
+    CHECK(giza_parse_task(formatted, formatted_len, &reloaded, &perr) == GIZA_OK);
+
+    CHECK(reloaded.state == GIZA_TASK_DONE);
+    CHECK_EQ_STR(reloaded.completed_at, "2026-12-30T18:00:00Z");
+    CHECK(reloaded.unknown_fields.len == 2);
+    CHECK_EQ_STR(reloaded.unknown_fields.items[0].key, "x_first_custom");
+    CHECK_EQ_STR(reloaded.unknown_fields.items[0].value, "alpha value");
+    CHECK_EQ_STR(reloaded.unknown_fields.items[1].key, "x_second_custom");
+    CHECK_EQ_STR(reloaded.unknown_fields.items[1].value, "beta: with colon");
+    CHECK(reloaded.body_len == task.body_len);
+    CHECK_EQ_STR(reloaded.body,
+                 "Spoke with Sam on Tuesday.   \n"
+                 "---\n"
+                 "- standard 3-week schedule\n"
+                 "- expedited 10-day schedule\n");
+
+    free(formatted);
+    giza_task_free(&task);
+    giza_task_free(&reloaded);
+}
+
+static void test_project_and_config_roundtrip(void) {
+    const char *conf_raw =
+        "format: 1\n"
+        "default_wip_limit: 5\n"
+        "stale_days: 21\n"
+        "x_theme_hint: warm\n";
+    const char *proj_raw =
+        "format: 1\n"
+        "id: p-20261230-001\n"
+        "slug: harbor-roasters\n"
+        "name: Harbor Roasters\n"
+        "status: paused\n"
+        "client: Harbor Roasters LLC\n"
+        "wip_limit: 2\n"
+        "created_at: 2026-12-30T10:00:00Z\n"
+        "updated_at: 2026-12-30T11:00:00Z\n"
+        "x_account_code: HR-042\n"
+        "---\n"
+        "Notes about Harbor.\n";
+
+    giza_workspace_t ws;
+    giza_workspace_t ws2;
+    giza_project_t proj;
+    giza_project_t proj2;
+    giza_parse_err_t perr;
+    char *buf = NULL;
+    size_t len = 0;
+
+    giza_workspace_init(&ws);
+    CHECK(giza_parse_config(conf_raw, strlen(conf_raw), &ws, &perr) == GIZA_OK);
+    CHECK(ws.default_wip_limit == 5);
+    CHECK(ws.stale_days == 21);
+    CHECK(ws.config_unknown_fields.len == 1);
+    CHECK_EQ_STR(ws.config_unknown_fields.items[0].key, "x_theme_hint");
+    CHECK_EQ_STR(ws.config_unknown_fields.items[0].value, "warm");
+
+    CHECK(giza_format_config(&ws, &buf, &len) == GIZA_OK);
+    giza_workspace_init(&ws2);
+    CHECK(giza_parse_config(buf, len, &ws2, &perr) == GIZA_OK);
+    CHECK(ws2.default_wip_limit == 5);
+    CHECK(ws2.stale_days == 21);
+    CHECK(ws2.config_unknown_fields.len == 1);
+    CHECK_EQ_STR(ws2.config_unknown_fields.items[0].value, "warm");
+    free(buf);
+    buf = NULL;
+
+    giza_project_init(&proj);
+    CHECK(giza_parse_project(proj_raw, strlen(proj_raw), &proj, &perr) == GIZA_OK);
+    CHECK(proj.status == GIZA_PROJECT_PAUSED);
+    CHECK(proj.wip_limit == 2);
+    CHECK(proj.unknown_fields.len == 1);
+    CHECK_EQ_STR(proj.unknown_fields.items[0].key, "x_account_code");
+    CHECK_EQ_STR(proj.notes, "Notes about Harbor.\n");
+
+    CHECK(giza_format_project(&proj, &buf, &len) == GIZA_OK);
+    giza_project_init(&proj2);
+    CHECK(giza_parse_project(buf, len, &proj2, &perr) == GIZA_OK);
+    CHECK_EQ_STR(proj2.client, "Harbor Roasters LLC");
+    CHECK(proj2.wip_limit == 2);
+    CHECK(proj2.unknown_fields.len == 1);
+    CHECK_EQ_STR(proj2.unknown_fields.items[0].value, "HR-042");
+    CHECK_EQ_STR(proj2.notes, "Notes about Harbor.\n");
+
+    free(buf);
+    giza_project_free(&proj);
+    giza_project_free(&proj2);
+    giza_workspace_free(&ws);
+    giza_workspace_free(&ws2);
+}
+
+static void test_higher_format_version_readonly(void) {
+    const char *future_task =
+        "format: 2\n"
+        "id: t-20261230-0099\n"
+        "title: Future schema task\n"
+        "state: next\n"
+        "created_at: 2026-12-30T14:10:00Z\n"
+        "updated_at: 2026-12-30T14:10:00Z\n"
+        "---\n"
+        "Body.\n";
+    giza_task_t task;
+    giza_parse_err_t perr;
+    char *out = NULL;
+    size_t out_len = 0;
+
+    giza_task_init(&task);
+    CHECK(giza_parse_task(future_task, strlen(future_task), &task, &perr) == GIZA_OK);
+    CHECK(task.format_version == 2);
+    CHECK(task.read_only);
+    CHECK(giza_format_task(&task, &out, &out_len) == GIZA_ERR_UNSUPPORTED_FORMAT);
+    CHECK(out == NULL);
+
+    giza_task_free(&task);
+}
+
+static giza_task_t *make_test_task(giza_workspace_t *ws, const char *id,
+                                   const char *title) {
+    giza_task_t t;
+    giza_task_t *added = NULL;
+
+    giza_task_init(&t);
+    if (giza_set_str(&t.id, id) != GIZA_OK ||
+        giza_set_str(&t.title, title) != GIZA_OK ||
+        giza_set_str(&t.created_at, "2026-12-30T12:00:00Z") != GIZA_OK ||
+        giza_set_str(&t.updated_at, "2026-12-30T12:00:00Z") != GIZA_OK) {
+        giza_task_free(&t);
+        return NULL;
+    }
+    if (giza_workspace_add_task(ws, &t, &added) != GIZA_OK) {
+        giza_task_free(&t);
+        return NULL;
+    }
+    return added;
+}
+
+static void test_blocked_by_cycles(void) {
+    giza_workspace_t ws;
+    giza_task_t *a;
+    giza_task_t *b;
+    giza_task_t *c;
+    giza_task_t *d;
+    const char *cycle_id = NULL;
+
+    giza_workspace_init(&ws);
+    CHECK(make_test_task(&ws, "t-a", "Task A") != NULL);
+    CHECK(make_test_task(&ws, "t-b", "Task B") != NULL);
+    CHECK(make_test_task(&ws, "t-c", "Task C") != NULL);
+    CHECK(make_test_task(&ws, "t-d", "Task D") != NULL);
+
+    a = giza_workspace_find_task(&ws, "t-a");
+    b = giza_workspace_find_task(&ws, "t-b");
+    c = giza_workspace_find_task(&ws, "t-c");
+    d = giza_workspace_find_task(&ws, "t-d");
+    CHECK(a != NULL && b != NULL && c != NULL && d != NULL);
+
+    /* Self-cycle rejected. */
+    CHECK(giza_task_add_blocked_by(&ws, a, "t-a") == GIZA_ERR_CYCLE);
+
+    /* Diamond DAG allowed: A -> B, A -> C, B -> D, C -> D. */
+    CHECK(giza_task_add_blocked_by(&ws, a, "t-b") == GIZA_OK);
+    CHECK(giza_task_add_blocked_by(&ws, a, "t-c") == GIZA_OK);
+    CHECK(giza_task_add_blocked_by(&ws, b, "t-d") == GIZA_OK);
+    CHECK(giza_task_add_blocked_by(&ws, c, "t-d") == GIZA_OK);
+    CHECK(!giza_workspace_detect_cycles(&ws, &cycle_id));
+
+    /* 2-cycle rejected: B -> A. */
+    CHECK(giza_task_add_blocked_by(&ws, b, "t-a") == GIZA_ERR_CYCLE);
+    /* 3-cycle rejected: D -> A. */
+    CHECK(giza_task_add_blocked_by(&ws, d, "t-a") == GIZA_ERR_CYCLE);
+
+    /* Simulate externally hand-edited cycle: push D -> A directly. */
+    CHECK(giza_str_list_push(&d->blocked_by, "t-a", 3) == GIZA_OK);
+    CHECK(giza_workspace_detect_cycles(&ws, &cycle_id));
+    CHECK(cycle_id != NULL);
+
+    giza_workspace_free(&ws);
+}
+
+static void test_atomic_save_and_stray_tmp(void) {
+    char dir[64];
+    giza_workspace_t ws;
+    giza_workspace_t loaded;
+    giza_task_t *t;
+    giza_parse_err_t perr;
+    char *stray1 = NULL;
+    char *stray2 = NULL;
+
+    CHECK(make_temp_dir(dir));
+    CHECK(giza_workspace_create(dir, &ws) == GIZA_OK);
+
+    t = make_test_task(&ws, "t-20261230-0001", "Verify atomic write");
+    CHECK(t != NULL);
+    CHECK(giza_save_task(&ws, t, false) == GIZA_OK);
+    CHECK(t->disk_hash != 0);
+    CHECK(!t->dirty);
+
+    /* Simulate interrupted saves left behind as *.tmp.* files. */
+    stray1 = tam_path_join(dir, "giza.conf.tmp.9999");
+    stray2 = tam_path_join(dir, "tasks/t-20261230-0001.md.tmp.12345");
+    CHECK(stray1 != NULL && stray2 != NULL);
+    CHECK(write_raw_file(stray1, "format: 1\ndefault_wip_limit: 99\n"));
+    CHECK(write_raw_file(stray2, "half written garbage"));
+
+    CHECK(giza_workspace_load(dir, &loaded, &perr) == GIZA_OK);
+    CHECK(loaded.tasks_len == 1);
+    CHECK_EQ_STR(loaded.tasks[0].title, "Verify atomic write");
+    CHECK(loaded.default_wip_limit == GIZA_DEFAULT_WIP_LIMIT);
+    CHECK(loaded.stray_tmps.len == 2);
+    CHECK_EQ_STR(loaded.stray_tmps.items[0], "giza.conf.tmp.9999");
+    CHECK_EQ_STR(loaded.stray_tmps.items[1], "tasks/t-20261230-0001.md.tmp.12345");
+    /* Stray files must not be silently deleted on load. */
+    CHECK(tam_fs_file_exists(stray1));
+    CHECK(tam_fs_file_exists(stray2));
+
+    free(stray1);
+    free(stray2);
+    giza_workspace_free(&ws);
+    giza_workspace_free(&loaded);
+    remove_dir_recursive(dir);
+}
+
+static void test_conflict_detection_and_resolution(void) {
+    char dir[64];
+    giza_workspace_t ws;
+    giza_workspace_t loaded;
+    giza_task_t *t;
+    giza_parse_err_t perr;
+    char *conflict_copy = NULL;
+    char *disk_content = NULL;
+    size_t disk_len = 0;
+
+    CHECK(make_temp_dir(dir));
+    CHECK(giza_workspace_create(dir, &ws) == GIZA_OK);
+
+    t = make_test_task(&ws, "t-20261230-0010", "Original title");
+    CHECK(t != NULL);
+    CHECK(giza_save_task(&ws, t, false) == GIZA_OK);
+    giza_workspace_free(&ws);
+
+    /* Load workspace, then edit file on disk externally. */
+    CHECK(giza_workspace_load(dir, &loaded, &perr) == GIZA_OK);
+    CHECK(loaded.tasks_len == 1);
+    t = &loaded.tasks[0];
+
+    CHECK(write_raw_file(
+        t->file_path,
+        "format: 1\n"
+        "id: t-20261230-0010\n"
+        "title: External editor title\n"
+        "state: next\n"
+        "created_at: 2026-12-30T12:00:00Z\n"
+        "updated_at: 2026-12-30T13:00:00Z\n"
+        "---\n"
+        "Edited outside tam-giza.\n"));
+
+    /* Local edit attempt must detect conflict and refuse overwrite. */
+    CHECK(giza_set_str(&t->title, "Local in-memory title") == GIZA_OK);
+    t->dirty = true;
+    CHECK(giza_save_task(&loaded, t, false) == GIZA_ERR_CONFLICT);
+    CHECK(t->conflicted);
+    CHECK(loaded.conflicts == 1);
+
+    /* Confirm on-disk file was NOT overwritten. */
+    disk_content = tam_fs_read(t->file_path, 65536, &disk_len);
+    CHECK(disk_content != NULL);
+    CHECK(strstr(disk_content, "External editor title") != NULL);
+    free(disk_content);
+
+    /* Resolution option 1: save a conflict copy without touching original. */
+    CHECK(giza_task_save_conflict_copy(&loaded, t, &conflict_copy) == GIZA_OK);
+    CHECK(conflict_copy != NULL && tam_fs_file_exists(conflict_copy));
+    disk_content = tam_fs_read(conflict_copy, 65536, &disk_len);
+    CHECK(disk_content != NULL);
+    CHECK(strstr(disk_content, "Local in-memory title") != NULL);
+    free(disk_content);
+    free(conflict_copy);
+
+    /* Resolution option 2: reload from disk. */
+    CHECK(giza_task_reload(&loaded, t, &perr) == GIZA_OK);
+    CHECK(!t->conflicted);
+    CHECK(loaded.conflicts == 0);
+    CHECK_EQ_STR(t->title, "External editor title");
+    CHECK_EQ_STR(t->body, "Edited outside tam-giza.\n");
+
+    /* Resolution option 3: force save (keep local) after another external edit. */
+    CHECK(write_raw_file(
+        t->file_path,
+        "format: 1\n"
+        "id: t-20261230-0010\n"
+        "title: Second external edit\n"
+        "state: next\n"
+        "created_at: 2026-12-30T12:00:00Z\n"
+        "updated_at: 2026-12-30T13:05:00Z\n"
+        "---\n"));
+    CHECK(giza_set_str(&t->title, "Chosen local title") == GIZA_OK);
+    CHECK(giza_save_task(&loaded, t, false) == GIZA_ERR_CONFLICT);
+    CHECK(giza_save_task(&loaded, t, true) == GIZA_OK);
+    CHECK(!t->conflicted);
+    CHECK(loaded.conflicts == 0);
+
+    /* External deletion must also surface as a conflict. */
+    CHECK(unlink(t->file_path) == 0);
+    CHECK(giza_save_task(&loaded, t, false) == GIZA_ERR_CONFLICT);
+
+    giza_workspace_free(&loaded);
+    remove_dir_recursive(dir);
+}
+
+static bool copy_file_simple(const char *src, const char *dst) {
+    size_t len = 0;
+    char *buf = tam_fs_read(src, 4u * 1024u * 1024u, &len);
+    bool ok;
+
+    if (buf == NULL) {
+        return false;
+    }
+    ok = tam_fs_write_atomic(dst, buf, len, 0, 0644) >= 0;
+    free(buf);
+    return ok;
+}
+
+static void test_clean_workspace_restore(void) {
+    char src_dir[64];
+    char dst_dir[64];
+    giza_workspace_t ws;
+    giza_workspace_t restored;
+    giza_project_t proj;
+    giza_project_t *p = NULL;
+    giza_task_t *t1;
+    giza_task_t *t2;
+    giza_parse_err_t perr;
+    char *dst_projects = NULL;
+    char *dst_tasks = NULL;
+    char *s = NULL;
+    char *d = NULL;
+
+    CHECK(make_temp_dir(src_dir));
+    CHECK(make_temp_dir(dst_dir));
+
+    CHECK(giza_workspace_create(src_dir, &ws) == GIZA_OK);
+    giza_project_init(&proj);
+    CHECK(giza_set_str(&proj.id, "p-20261230-001") == GIZA_OK);
+    CHECK(giza_set_str(&proj.slug, "harbor") == GIZA_OK);
+    CHECK(giza_set_str(&proj.name, "Harbor Refresh") == GIZA_OK);
+    CHECK(giza_set_str(&proj.client, "Harbor Roasters") == GIZA_OK);
+    CHECK(giza_set_str(&proj.created_at, "2026-12-30T10:00:00Z") == GIZA_OK);
+    CHECK(giza_set_str(&proj.updated_at, "2026-12-30T10:00:00Z") == GIZA_OK);
+    CHECK(giza_set_str_len(&proj.notes, &proj.notes_len,
+                           "Project body.\n", 14) == GIZA_OK);
+    CHECK(giza_workspace_add_project(&ws, &proj, &p) == GIZA_OK);
+    p->dirty = true;
+
+    t1 = make_test_task(&ws, "t-20261230-0001", "Confirm dates");
+    t2 = make_test_task(&ws, "t-20261230-0002", "Send revised quote");
+    CHECK(t1 != NULL && t2 != NULL);
+    t1 = giza_workspace_find_task(&ws, "t-20261230-0001");
+    t2 = giza_workspace_find_task(&ws, "t-20261230-0002");
+    CHECK(giza_set_str(&t2->project_id, "p-20261230-001") == GIZA_OK);
+    CHECK(giza_task_add_blocked_by(&ws, t2, "t-20261230-0001") == GIZA_OK);
+    CHECK(giza_str_list_push(&t2->tags, "quote", 5) == GIZA_OK);
+    CHECK(giza_kv_list_push(&t2->unknown_fields, "x_keep", 6, "yes", 3) == GIZA_OK);
+    CHECK(giza_set_str_len(&t2->body, &t2->body_len, "Quote details.\n", 15) == GIZA_OK);
+
+    CHECK(giza_workspace_save(&ws) == GIZA_OK);
+
+    /* Copy only the plain-text workspace files to a fresh directory. */
+    dst_projects = tam_path_join(dst_dir, "projects");
+    dst_tasks = tam_path_join(dst_dir, "tasks");
+    CHECK(dst_projects != NULL && dst_tasks != NULL);
+    CHECK(tam_fs_mkdir_p(dst_projects, 0755));
+    CHECK(tam_fs_mkdir_p(dst_tasks, 0755));
+
+    s = tam_path_join(src_dir, "giza.conf");
+    d = tam_path_join(dst_dir, "giza.conf");
+    CHECK(copy_file_simple(s, d));
+    free(s);
+    free(d);
+
+    s = tam_path_join(src_dir, "projects/harbor.md");
+    d = tam_path_join(dst_dir, "projects/harbor.md");
+    CHECK(copy_file_simple(s, d));
+    free(s);
+    free(d);
+
+    s = tam_path_join(src_dir, "tasks/t-20261230-0001.md");
+    d = tam_path_join(dst_dir, "tasks/t-20261230-0001.md");
+    CHECK(copy_file_simple(s, d));
+    free(s);
+    free(d);
+
+    s = tam_path_join(src_dir, "tasks/t-20261230-0002.md");
+    d = tam_path_join(dst_dir, "tasks/t-20261230-0002.md");
+    CHECK(copy_file_simple(s, d));
+    free(s);
+    free(d);
+
+    /* Load from the fresh copy and verify full fidelity. */
+    CHECK(giza_workspace_load(dst_dir, &restored, &perr) == GIZA_OK);
+    CHECK(restored.projects_len == 1);
+    CHECK(restored.tasks_len == 2);
+    CHECK_EQ_STR(restored.projects[0].id, "p-20261230-001");
+    CHECK_EQ_STR(restored.projects[0].notes, "Project body.\n");
+
+    t2 = giza_workspace_find_task(&restored, "t-20261230-0002");
+    CHECK(t2 != NULL);
+    CHECK_EQ_STR(t2->project_id, "p-20261230-001");
+    CHECK(t2->blocked_by.len == 1);
+    CHECK_EQ_STR(t2->blocked_by.items[0], "t-20261230-0001");
+    CHECK(t2->tags.len == 1);
+    CHECK_EQ_STR(t2->tags.items[0], "quote");
+    CHECK(t2->unknown_fields.len == 1);
+    CHECK_EQ_STR(t2->unknown_fields.items[0].key, "x_keep");
+    CHECK_EQ_STR(t2->unknown_fields.items[0].value, "yes");
+    CHECK_EQ_STR(t2->body, "Quote details.\n");
+
+    free(dst_projects);
+    free(dst_tasks);
+    giza_workspace_free(&ws);
+    giza_workspace_free(&restored);
+    remove_dir_recursive(src_dir);
+    remove_dir_recursive(dst_dir);
+}
+
+int main(void) {
+    test_date_and_id_validation();
+    test_task_roundtrip_and_unknown_fields();
+    test_project_and_config_roundtrip();
+    test_higher_format_version_readonly();
+    test_blocked_by_cycles();
+    test_atomic_save_and_stray_tmp();
+    test_conflict_detection_and_resolution();
+    test_clean_workspace_restore();
+
+    if (g_failures > 0) {
+        fprintf(stderr, "test_core: %d failure(s)\n", g_failures);
+        return 1;
+    }
+    printf("test_core: all 8 test groups passed\n");
+    return 0;
+}

@@ -3,9 +3,10 @@
 Project management for a solopreneur or a small business, in text and in
 a window.
 
-- **Current version:** 0.0.2 on `dev` (PH01 done; ready for PH02 / 0.1.0)
-- **Progress:** 1 of 4 phases done; PH01 (research and requirements) is
-  done, and PH02 (core and text mode) is ready to start at 0.1.0.
+- **Current version:** 0.1.0 on `dev` (PH02 0.1.0 core & storage done; next 0.1.1)
+- **Progress:** 1 of 4 phases done; PH02 (core and text mode) is in
+  progress with 0.1.0 (core data model, plain-text storage, atomic
+  save and recovery tests) done.
 - **Versioning:** 0.0.x is research and documents; each later phase
   takes a minor version range, and each milestone a minor version.
 
@@ -14,7 +15,7 @@ a window.
 | Phase | Versions | Goal | Plan | Status |
 | --- | --- | --- | --- | --- |
 | PH01 | 0.0.x | Research and requirements | [P01-research-and-requirements.md](plans/P01-research-and-requirements.md) | Done |
-| PH02 | 0.1.x | Core and text mode (`--tui`) | [P02-core-and-tui.md](plans/P02-core-and-tui.md) | Planned |
+| PH02 | 0.1.x | Core and text mode (`--tui`) | [P02-core-and-tui.md](plans/P02-core-and-tui.md) | In progress |
 | PH03 | 0.2.x | Window mode (`--gui`) | [P03-window-mode.md](plans/P03-window-mode.md) | Planned |
 | PH04 | 0.3.x | Small-business features | [P04-small-business.md](plans/P04-small-business.md) | Planned |
 
@@ -52,7 +53,7 @@ a window.
 
 | Version | Milestone | Status |
 | --- | --- | --- |
-| 0.1.0 | Core data model, plain-text storage, atomic save and recovery tests | Planned |
+| 0.1.0 | Core data model, plain-text storage, atomic save and recovery tests | Done (2026-12-30) |
 | 0.1.1 | Query engine (Inbox, Today, Next, Waiting, Search) and CLI | Planned |
 | 0.1.2 | `--tui` on libtam-tui, keybindings and trial dataset | Planned |
 

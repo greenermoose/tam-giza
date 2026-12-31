@@ -7,7 +7,9 @@ tam-atom, all linked in statically.
 
 Follows the tam-idol 1.17.1 standard.
 
-There is no code yet. Version 0.0.0 is the repository and the plan.
+Version 0.1.0 provides the C17 core data model, plain-text storage,
+atomic writes, conflict detection, and unit tests. CLI subcommands
+arrive in 0.1.1 and --tui in 0.1.2.
 
 
 WHY
@@ -48,17 +50,17 @@ MODES
 
 BUILDING
 
-  Nothing to build yet. When code arrives it will follow the Tamlinux
-  Make standard:
+  Follows the Tamlinux Make standard:
 
     make              build build/tam-giza
     make test         run the tests
+    make sanitize     run the tests under ASan and UBSan
     make install      install under PREFIX (default $HOME/.local)
     make uninstall    remove what make install installed
     make clean        remove build output
 
-  It will need a C17 compiler, Make, libtam with libtam-tui, and
-  tam-atom.
+  Needs a C17 compiler, Make, and static libtam (plus libtam-tui and
+  tam-atom in later milestones).
 
 
 WHERE THINGS ARE

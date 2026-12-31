@@ -3,28 +3,34 @@ WHATNOW
 What tam-giza is doing now and what comes next. Read this first;
 revise it at the end of every session (work/README-work).
 
-Updated: 2026-12-30, with W3
+Updated: 2026-12-30, with W4
 
 STATE
 
-  Version 0.0.2 on dev (no code yet). PH01 (Research and requirements)
-  is done: 0.0.1 Ideas and 0.0.2 Requirements are complete, and Fred
-  approved arch/requirements.md and plans/P02-core-and-tui.md on
-  2026-12-30.
+  Version 0.1.0 on dev. PH02 0.1.0 is done: Makefile (Tamlinux Make
+  standard), C17 core data model (src/core/giza_model.{h,c}), plain-
+  text parser/writer (src/core/giza_format.{h,c}), atomic workspace
+  storage with stray tmp and conflict detection
+  (src/core/giza_store.{h,c}), minimal src/main.c, playpen sample
+  workspace, and tests/test_core.c passing under normal and ASan/UBSan
+  builds.
 
 NEXT
 
-  1. Start PH02 (0.1.0) per plans/P02-core-and-tui.md:
-     - Makefile to the Tamlinux Make standard (TIMING, build/tam-giza,
-       test, install, uninstall, clean), src/core/, tests/, playpen/.
-     - C17 data model (arch/data-model.md) and plain-text parser/writer
-       (arch/file-format.md) preserving unknown fields and body text.
-     - Atomic writes, stray temp-file detection, conflict detection,
-       blocked_by cycle checking, and tests/test_core.c.
+  1. Implement PH02 0.1.1 per plans/P02-core-and-tui.md:
+     - Pure query engine over giza_workspace_t: Inbox, Today, Next,
+       Waiting (with explicit date, waiting_on, or blocking predecessor
+       reasons), Project list, Search, aging/stale list, and advisory
+       WIP count.
+     - Non-interactive CLI subcommands (tam-giza add, list, show, done,
+       check) with stable exit codes and predictable output.
+     - CLI integration tests in Lua 5.5 (tests/test_cli.lua) exercising
+       capture, clarify/refile, date filters across midnight, blocking
+       resolution, and workspace validation.
 
 WAITING FOR FRED
 
-  Nothing.
+  Nothing. (Interactive --tui trial happens at 0.1.2.)
 
 WATCH OUT
 
