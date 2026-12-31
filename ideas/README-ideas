@@ -51,8 +51,14 @@ HOW DEEP THESE NOTES GO
 
 IN THIS REPOSITORY
 
-  Fred's research report on project management software goes here,
-  with one note per program it covers and a synthesis.md. Until those
-  are checked against the programs themselves, they are starter notes.
+  Start with synthesis.md for tam-giza's design candidates and trial
+  project. The dated research report and companion CSV cover the
+  products and business context.
 
-  Nothing here yet. sources lists no clones.
+  Project notes record the upstream evidence behind specific design
+  ideas. A starter note marks a claim that still needs direct feature
+  verification. Notes cover open-source programs, adjacent products
+  with other license terms, and historical projects from the catalog.
+  Each verdict applies to a design choice for tam-giza.
+
+  No reference clones are listed in sources.

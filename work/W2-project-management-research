@@ -1,0 +1,29 @@
+W2 PROJECT MANAGEMENT RESEARCH
+
+Date: 2026-12-30
+AI harness: codex 0.180.0
+AI model: gpt-6.2-sol
+
+GUIDANCE
+
+  Fred: "Read the docs in tam-giza/ideas/. Then do as much research
+  as you can to record the best ideas from open source project
+  management programs as you can before you run out of tokens. Make
+  sure to write files as you go so you don't spend a bunch of tokens
+  and have nothing to show for it when you run out."
+
+DONE
+
+  - Wrote per-project ideas notes and a synthesis for P01.
+  - Added comparisons on file layout, import retries and time export.
+  - Checked layout and relative links. Findings are proposals.
+
+FAILED
+
+  - A few documentation pages were inaccessible. The starter note marks
+    the remaining unverified case. No programs were run.
+
+HANDOFF
+
+  - Start with ideas/synthesis.md. The trial project exercises the
+    same records in both views, a client report and a time export.
