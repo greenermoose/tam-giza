@@ -1345,3 +1345,665 @@ void giza_milestone_list_free(giza_milestone_list_t *list) {
     free(list->items);
     memset(list, 0, sizeof *list);
 }
+
+/* --------------------------- time tracking -------------------------- */
+
+giza_err_t giza_workspace_next_time_id(const giza_workspace_t *ws,
+                                       const char *date_ymd, char buf[32]) {
+    char prefix[16];
+    unsigned max_seq = 0;
+
+    if (ws == NULL || !giza_valid_date(date_ymd) || buf == NULL) {
+        return GIZA_ERR_INVALID;
+    }
+    snprintf(prefix, sizeof prefix, "e-%c%c%c%c%c%c%c%c-",
+             date_ymd[0], date_ymd[1], date_ymd[2], date_ymd[3],
+             date_ymd[5], date_ymd[6], date_ymd[8], date_ymd[9]);
+    size_t plen = strlen(prefix);
+
+    for (size_t i = 0; i < ws->time_entries_len; i++) {
+        const char *id = ws->time_entries[i].id;
+        if (id == NULL || strncmp(id, prefix, plen) != 0) {
+            continue;
+        }
+        const char *p = id + plen;
+        if (strlen(p) != 4) {
+            continue;
+        }
+        unsigned seq = 0;
+        bool digits = true;
+        for (size_t k = 0; k < 4; k++) {
+            if (p[k] < '0' || p[k] > '9') {
+                digits = false;
+                break;
+            }
+            seq = seq * 10 + (unsigned)(p[k] - '0');
+        }
+        if (digits && seq > max_seq) {
+            max_seq = seq;
+        }
+    }
+    if (max_seq >= 9999u) {
+        return GIZA_ERR_INVALID;
+    }
+    snprintf(buf, 32, "e-%c%c%c%c%c%c%c%c-%04u",
+             date_ymd[0], date_ymd[1], date_ymd[2], date_ymd[3],
+             date_ymd[5], date_ymd[6], date_ymd[8], date_ymd[9],
+             max_seq + 1u);
+    return GIZA_OK;
+}
+
+const giza_time_entry_t *giza_time_running_const(const giza_workspace_t *ws) {
+    size_t i;
+
+    if (ws == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < ws->time_entries_len; i++) {
+        if (ws->time_entries[i].end == NULL ||
+            ws->time_entries[i].end[0] == '\0') {
+            return &ws->time_entries[i];
+        }
+    }
+    return NULL;
+}
+
+giza_time_entry_t *giza_time_running(giza_workspace_t *ws) {
+    return (giza_time_entry_t *)giza_time_running_const(ws);
+}
+
+static giza_err_t time_entry_create(giza_workspace_t *ws,
+                                    const char *task_id,
+                                    const char *project_id,
+                                    const char *start, const char *end,
+                                    bool billable, const char *note,
+                                    giza_time_entry_t **out) {
+    giza_time_entry_t te;
+    char date_part[11];
+    char idbuf[32];
+    giza_err_t err;
+
+    if (ws == NULL || !giza_valid_timestamp(start) ||
+        (end != NULL && end[0] != '\0' && !giza_valid_timestamp(end))) {
+        return GIZA_ERR_INVALID;
+    }
+    if (end != NULL && end[0] != '\0' && strcmp(end, start) < 0) {
+        return GIZA_ERR_INVALID;
+    }
+    if (task_id != NULL && task_id[0] != '\0' &&
+        giza_workspace_find_task_const(ws, task_id) == NULL) {
+        return GIZA_ERR_NOT_FOUND;
+    }
+    if (project_id != NULL && project_id[0] != '\0' &&
+        giza_workspace_find_project_const(ws, project_id) == NULL) {
+        return GIZA_ERR_NOT_FOUND;
+    }
+    if ((end == NULL || end[0] == '\0') &&
+        giza_time_running_const(ws) != NULL) {
+        return GIZA_ERR_INVALID;
+    }
+
+    memcpy(date_part, start, 10);
+    date_part[10] = '\0';
+    err = giza_workspace_next_time_id(ws, date_part, idbuf);
+    if (err != GIZA_OK) {
+        return err;
+    }
+
+    giza_time_entry_init(&te);
+    err = giza_set_str(&te.id, idbuf);
+    if (err == GIZA_OK && task_id != NULL && task_id[0] != '\0') {
+        err = giza_set_str(&te.task_id, task_id);
+    }
+    if (err == GIZA_OK && project_id != NULL && project_id[0] != '\0') {
+        err = giza_set_str(&te.project_id, project_id);
+    }
+    if (err == GIZA_OK) err = giza_set_str(&te.start, start);
+    if (err == GIZA_OK && end != NULL && end[0] != '\0') {
+        err = giza_set_str(&te.end, end);
+    }
+    if (err == GIZA_OK && note != NULL && note[0] != '\0') {
+        err = giza_set_str(&te.note, note);
+    }
+    te.billable = billable;
+    if (err != GIZA_OK) {
+        giza_time_entry_free(&te);
+        return err;
+    }
+    err = giza_workspace_add_time_entry(ws, &te, out);
+    if (err != GIZA_OK) {
+        giza_time_entry_free(&te);
+    }
+    return err;
+}
+
+giza_err_t giza_time_start(giza_workspace_t *ws, const char *task_id,
+                           const char *project_id, const char *now_utc,
+                           bool billable, const char *note,
+                           giza_time_entry_t **out) {
+    return time_entry_create(ws, task_id, project_id, now_utc, NULL,
+                             billable, note, out);
+}
+
+giza_err_t giza_time_add(giza_workspace_t *ws, const char *task_id,
+                         const char *project_id, const char *start,
+                         const char *end, bool billable, const char *note,
+                         giza_time_entry_t **out) {
+    return time_entry_create(ws, task_id, project_id, start, end,
+                             billable, note, out);
+}
+
+giza_err_t giza_time_stop(giza_workspace_t *ws, const char *entry_id,
+                          const char *now_utc, giza_time_entry_t **out) {
+    giza_time_entry_t *te;
+    char month[8];
+    giza_err_t err;
+
+    if (ws == NULL || !giza_valid_timestamp(now_utc)) {
+        return GIZA_ERR_INVALID;
+    }
+    te = entry_id != NULL ? giza_workspace_find_time_entry(ws, entry_id)
+                          : giza_time_running(ws);
+    if (te == NULL) {
+        return GIZA_ERR_NOT_FOUND;
+    }
+    if (te->end != NULL && te->end[0] != '\0') {
+        return GIZA_ERR_INVALID;
+    }
+    if (strcmp(now_utc, te->start) < 0) {
+        return GIZA_ERR_INVALID;
+    }
+    err = giza_set_str(&te->end, now_utc);
+    if (err != GIZA_OK) {
+        return err;
+    }
+    if (giza_time_month_of(te->start, month)) {
+        err = giza_workspace_time_touch_month(ws, month);
+        if (err != GIZA_OK) {
+            return err;
+        }
+    }
+    if (out != NULL) {
+        *out = te;
+    }
+    return GIZA_OK;
+}
+
+static void set_or_clear(char **dst, const char *value) {
+    if (value[0] == '\0') {
+        free(*dst);
+        *dst = NULL;
+    }
+}
+
+giza_err_t giza_time_correct(giza_workspace_t *ws, const char *entry_id,
+                             const giza_time_correction_t *corr) {
+    giza_time_entry_t *te;
+    const char *new_start;
+    const char *new_end;
+    char old_month[8] = "";
+    char new_month[8] = "";
+    giza_err_t err;
+
+    if (ws == NULL || entry_id == NULL || corr == NULL) {
+        return GIZA_ERR_INVALID;
+    }
+    te = giza_workspace_find_time_entry(ws, entry_id);
+    if (te == NULL) {
+        return GIZA_ERR_NOT_FOUND;
+    }
+    new_start = corr->start != NULL ? corr->start : te->start;
+    new_end = corr->end != NULL ? corr->end : te->end;
+    if (!giza_valid_timestamp(new_start) ||
+        (new_end != NULL && new_end[0] != '\0' &&
+         !giza_valid_timestamp(new_end)) ||
+        (new_end != NULL && new_end[0] != '\0' &&
+         strcmp(new_end, new_start) < 0) ||
+        (corr->task_id != NULL && corr->task_id[0] != '\0' &&
+         giza_workspace_find_task_const(ws, corr->task_id) == NULL) ||
+        (corr->project_id != NULL && corr->project_id[0] != '\0' &&
+         giza_workspace_find_project_const(ws, corr->project_id) == NULL) ||
+        corr->billable < -1 || corr->billable > 1) {
+        return GIZA_ERR_INVALID;
+    }
+    if (new_end == NULL || new_end[0] == '\0') {
+        const giza_time_entry_t *running = giza_time_running_const(ws);
+
+        if (running != NULL && running != te) {
+            return GIZA_ERR_INVALID;
+        }
+    }
+    (void)giza_time_month_of(te->start, old_month);
+
+    if (corr->start != NULL) {
+        err = giza_set_str(&te->start, corr->start);
+        if (err != GIZA_OK) return err;
+    }
+    if (corr->end != NULL) {
+        if (corr->end[0] == '\0') {
+            free(te->end);
+            te->end = NULL;
+        } else {
+            err = giza_set_str(&te->end, corr->end);
+            if (err != GIZA_OK) return err;
+        }
+    }
+    if (corr->task_id != NULL) {
+        if (corr->task_id[0] == '\0') {
+            set_or_clear(&te->task_id, corr->task_id);
+        } else {
+            err = giza_set_str(&te->task_id, corr->task_id);
+            if (err != GIZA_OK) return err;
+        }
+    }
+    if (corr->project_id != NULL) {
+        if (corr->project_id[0] == '\0') {
+            set_or_clear(&te->project_id, corr->project_id);
+        } else {
+            err = giza_set_str(&te->project_id, corr->project_id);
+            if (err != GIZA_OK) return err;
+        }
+    }
+    if (corr->billable >= 0) {
+        te->billable = corr->billable != 0;
+    }
+    if (corr->note != NULL) {
+        err = giza_set_str(&te->note, corr->note);
+        if (err != GIZA_OK) return err;
+    }
+    te->revision++;
+
+    (void)giza_time_month_of(te->start, new_month);
+    if (old_month[0] != '\0') {
+        err = giza_workspace_time_touch_month(ws, old_month);
+        if (err != GIZA_OK) return err;
+    }
+    if (new_month[0] != '\0' && strcmp(new_month, old_month) != 0) {
+        err = giza_workspace_time_touch_month(ws, new_month);
+        if (err != GIZA_OK) return err;
+    }
+    return GIZA_OK;
+}
+
+static bool timestamp_seconds(const char *ts, int64_t *out) {
+    char date_part[11];
+    tam_date_t date;
+    tam_date_t epoch = {1970, 1, 1};
+    int64_t days = 0;
+    int hour;
+    int min;
+    int sec;
+
+    if (!giza_valid_timestamp(ts) || out == NULL) {
+        return false;
+    }
+    memcpy(date_part, ts, 10);
+    date_part[10] = '\0';
+    if (!parse_ymd(date_part, &date) ||
+        tam_date_diff_days(date, epoch, &days) != 0) {
+        return false;
+    }
+    hour = (ts[11] - '0') * 10 + (ts[12] - '0');
+    min = (ts[14] - '0') * 10 + (ts[15] - '0');
+    sec = (ts[17] - '0') * 10 + (ts[18] - '0');
+    *out = days * 86400 + (int64_t)hour * 3600 + (int64_t)min * 60 + sec;
+    return true;
+}
+
+int64_t giza_time_entry_seconds(const giza_time_entry_t *te,
+                                const char *now_utc) {
+    int64_t start_s = 0;
+    int64_t end_s = 0;
+    const char *end;
+
+    if (te == NULL || te->start == NULL ||
+        !timestamp_seconds(te->start, &start_s)) {
+        return -1;
+    }
+    end = te->end != NULL && te->end[0] != '\0' ? te->end : now_utc;
+    if (end == NULL || !timestamp_seconds(end, &end_s) || end_s < start_s) {
+        return -1;
+    }
+    return end_s - start_s;
+}
+
+void giza_time_format_duration(int64_t seconds, char *buf, size_t cap) {
+    int64_t h;
+    int64_t m;
+    int64_t s;
+
+    if (buf == NULL || cap == 0) {
+        return;
+    }
+    if (seconds < 0) {
+        seconds = 0;
+    }
+    h = seconds / 3600;
+    m = (seconds % 3600) / 60;
+    s = seconds % 60;
+    if (h > 0) {
+        snprintf(buf, cap, "%lldh%02lldmin", (long long)h, (long long)m);
+    } else if (m > 0) {
+        snprintf(buf, cap, "%lldmin", (long long)m);
+    } else {
+        snprintf(buf, cap, "%llds", (long long)s);
+    }
+}
+
+static int cmp_time_entry_ptr(const void *a, const void *b) {
+    const giza_time_entry_t *ea = *(const giza_time_entry_t *const *)a;
+    const giza_time_entry_t *eb = *(const giza_time_entry_t *const *)b;
+    int by_start = strcmp(ea->start, eb->start);
+
+    if (by_start != 0) {
+        return by_start;
+    }
+    return strcmp(ea->id, eb->id);
+}
+
+giza_err_t giza_time_export_select(const giza_workspace_t *ws,
+                                   const char *from_ymd,
+                                   const char *to_ymd,
+                                   const giza_time_entry_t ***out,
+                                   size_t *out_len) {
+    const giza_time_entry_t **sel = NULL;
+    size_t len = 0;
+    size_t cap = 0;
+    size_t i;
+
+    if (ws == NULL || out == NULL || out_len == NULL ||
+        (from_ymd != NULL && !giza_valid_date(from_ymd)) ||
+        (to_ymd != NULL && !giza_valid_date(to_ymd)) ||
+        (from_ymd != NULL && to_ymd != NULL &&
+         strcmp(from_ymd, to_ymd) > 0)) {
+        return GIZA_ERR_INVALID;
+    }
+    *out = NULL;
+    *out_len = 0;
+    for (i = 0; i < ws->time_entries_len; i++) {
+        const giza_time_entry_t *te = &ws->time_entries[i];
+        char date_part[11];
+
+        if (te->end == NULL || te->end[0] == '\0' || te->start == NULL) {
+            continue;
+        }
+        memcpy(date_part, te->start, 10);
+        date_part[10] = '\0';
+        if (from_ymd != NULL && strcmp(date_part, from_ymd) < 0) {
+            continue;
+        }
+        if (to_ymd != NULL && strcmp(date_part, to_ymd) > 0) {
+            continue;
+        }
+        if (len == cap) {
+            size_t new_cap = cap == 0 ? 8 : cap * 2;
+            const giza_time_entry_t **grown =
+                realloc(sel, new_cap * sizeof *grown);
+
+            if (grown == NULL) {
+                free(sel);
+                return GIZA_ERR_NOMEM;
+            }
+            sel = grown;
+            cap = new_cap;
+        }
+        sel[len++] = te;
+    }
+    if (len > 1) {
+        qsort(sel, len, sizeof *sel, cmp_time_entry_ptr);
+    }
+    *out = sel;
+    *out_len = len;
+    return GIZA_OK;
+}
+
+void giza_time_export_selection_free(const giza_time_entry_t **sel) {
+    free((void *)sel);
+}
+
+static bool csv_field_needs_quotes(const char *s) {
+    return s != NULL &&
+           (strchr(s, ',') != NULL || strchr(s, '"') != NULL ||
+            strchr(s, '\n') != NULL || strchr(s, '\r') != NULL);
+}
+
+static tam_str_t append_csv_field(tam_str_t str, const char *s) {
+    tam_str_t t;
+    const char *p;
+
+    if (str == NULL) {
+        return NULL;
+    }
+    if (s == NULL) {
+        s = "";
+    }
+    if (!csv_field_needs_quotes(s)) {
+        return tam_str_cat(str, s);
+    }
+    t = tam_str_cat(str, "\"");
+    if (t == NULL) {
+        tam_str_free(str);
+        return NULL;
+    }
+    str = t;
+    for (p = s; *p != '\0'; p++) {
+        if (*p == '"') {
+            t = tam_str_cat(str, "\"\"");
+        } else {
+            t = tam_str_cat_printf(str, "%c", *p);
+        }
+        if (t == NULL) {
+            tam_str_free(str);
+            return NULL;
+        }
+        str = t;
+    }
+    return tam_str_cat(str, "\"");
+}
+
+static giza_err_t finish_export_str(tam_str_t str, char **out) {
+    size_t len;
+    char *buf;
+
+    if (str == NULL || out == NULL) {
+        tam_str_free(str);
+        return GIZA_ERR_NOMEM;
+    }
+    len = tam_str_len(str);
+    buf = malloc(len + 1);
+    if (buf == NULL) {
+        tam_str_free(str);
+        return GIZA_ERR_NOMEM;
+    }
+    if (len > 0) {
+        memcpy(buf, str, len);
+    }
+    buf[len] = '\0';
+    tam_str_free(str);
+    *out = buf;
+    return GIZA_OK;
+}
+
+giza_err_t giza_time_export_csv(const giza_time_entry_t **sel, size_t len,
+                                const char *receipt_ts, char **out) {
+    tam_str_t str;
+    size_t i;
+
+    if (out == NULL || !giza_valid_timestamp(receipt_ts) ||
+        (sel == NULL && len > 0)) {
+        return GIZA_ERR_INVALID;
+    }
+    *out = NULL;
+    str = tam_str_new(
+        "id,task_id,project_id,start,end,billable,duration_seconds,"
+        "revision,exported_at,note\n");
+    if (str == NULL) {
+        return GIZA_ERR_NOMEM;
+    }
+    for (i = 0; i < len; i++) {
+        const giza_time_entry_t *te = sel[i];
+        char num[64];
+        tam_str_t t;
+
+        str = append_csv_field(str, te->id);
+        if (str == NULL) break;
+        str = tam_str_cat(str, ",");
+        if (str == NULL) break;
+        str = append_csv_field(str, te->task_id);
+        if (str == NULL) break;
+        str = tam_str_cat(str, ",");
+        if (str == NULL) break;
+        str = append_csv_field(str, te->project_id);
+        if (str == NULL) break;
+        snprintf(num, sizeof num, ",%s,%s,%s,%lld,%d,",
+                 te->start, te->end != NULL ? te->end : "",
+                 te->billable ? "true" : "false",
+                 (long long)giza_time_entry_seconds(te, NULL), te->revision);
+        t = tam_str_cat(str, num);
+        if (t == NULL) {
+            tam_str_free(str);
+            return GIZA_ERR_NOMEM;
+        }
+        str = t;
+        str = append_csv_field(str, receipt_ts);
+        if (str == NULL) break;
+        str = tam_str_cat(str, ",");
+        if (str == NULL) break;
+        str = append_csv_field(str, te->note);
+        if (str == NULL) break;
+        t = tam_str_cat(str, "\n");
+        if (t == NULL) {
+            tam_str_free(str);
+            return GIZA_ERR_NOMEM;
+        }
+        str = t;
+    }
+    return finish_export_str(str, out);
+}
+
+static tam_str_t append_json_string(tam_str_t str, const char *s) {
+    tam_str_t t;
+    const unsigned char *p;
+
+    if (str == NULL) {
+        return NULL;
+    }
+    t = tam_str_cat(str, "\"");
+    if (t == NULL) {
+        tam_str_free(str);
+        return NULL;
+    }
+    str = t;
+    if (s != NULL) {
+        for (p = (const unsigned char *)s; *p != '\0'; p++) {
+            if (*p == '"') {
+                t = tam_str_cat(str, "\\\"");
+            } else if (*p == '\\') {
+                t = tam_str_cat(str, "\\\\");
+            } else if (*p == '\n') {
+                t = tam_str_cat(str, "\\n");
+            } else if (*p == '\r') {
+                t = tam_str_cat(str, "\\r");
+            } else if (*p == '\t') {
+                t = tam_str_cat(str, "\\t");
+            } else if (*p < 0x20) {
+                t = tam_str_cat_printf(str, "\\u%04x", *p);
+            } else {
+                t = tam_str_cat_printf(str, "%c", *p);
+            }
+            if (t == NULL) {
+                tam_str_free(str);
+                return NULL;
+            }
+            str = t;
+        }
+    }
+    return tam_str_cat(str, "\"");
+}
+
+static tam_str_t append_json_kv_str(tam_str_t str, const char *key,
+                                    const char *val) {
+    str = append_json_string(str, key);
+    if (str == NULL) return NULL;
+    str = tam_str_cat(str, ": ");
+    if (str == NULL) return NULL;
+    return append_json_string(str, val);
+}
+
+giza_err_t giza_time_export_json(const giza_time_entry_t **sel, size_t len,
+                                 const char *receipt_ts, char **out) {
+    tam_str_t str;
+    size_t i;
+
+    if (out == NULL || !giza_valid_timestamp(receipt_ts) ||
+        (sel == NULL && len > 0)) {
+        return GIZA_ERR_INVALID;
+    }
+    *out = NULL;
+    str = tam_str_new("{\n  \"contract\": 1,\n  \"exported_at\": ");
+    if (str == NULL) {
+        return GIZA_ERR_NOMEM;
+    }
+    str = append_json_string(str, receipt_ts);
+    if (str == NULL) return GIZA_ERR_NOMEM;
+    str = tam_str_cat(str, ",\n  \"entries\": [");
+    if (str == NULL) return GIZA_ERR_NOMEM;
+
+    for (i = 0; i < len; i++) {
+        const giza_time_entry_t *te = sel[i];
+        char num[64];
+
+        if (i > 0) {
+            str = tam_str_cat(str, ",");
+            if (str == NULL) return GIZA_ERR_NOMEM;
+        }
+        str = tam_str_cat(str, "\n    {");
+        if (str == NULL) return GIZA_ERR_NOMEM;
+        str = append_json_kv_str(str, "id", te->id);
+        if (str == NULL) return GIZA_ERR_NOMEM;
+        str = tam_str_cat(str, ", ");
+        if (str == NULL) return GIZA_ERR_NOMEM;
+        str = append_json_kv_str(str, "task_id", te->task_id);
+        if (str == NULL) return GIZA_ERR_NOMEM;
+        str = tam_str_cat(str, ", ");
+        if (str == NULL) return GIZA_ERR_NOMEM;
+        str = append_json_kv_str(str, "project_id", te->project_id);
+        if (str == NULL) return GIZA_ERR_NOMEM;
+        str = tam_str_cat(str, ", ");
+        if (str == NULL) return GIZA_ERR_NOMEM;
+        str = append_json_kv_str(str, "start", te->start);
+        if (str == NULL) return GIZA_ERR_NOMEM;
+        str = tam_str_cat(str, ", ");
+        if (str == NULL) return GIZA_ERR_NOMEM;
+        str = append_json_kv_str(str, "end", te->end);
+        if (str == NULL) return GIZA_ERR_NOMEM;
+        snprintf(num, sizeof num, ", \"billable\": %s",
+                 te->billable ? "true" : "false");
+        str = tam_str_cat(str, num);
+        if (str == NULL) return GIZA_ERR_NOMEM;
+        snprintf(num, sizeof num, ", \"duration_seconds\": %lld",
+                 (long long)giza_time_entry_seconds(te, NULL));
+        str = tam_str_cat(str, num);
+        if (str == NULL) return GIZA_ERR_NOMEM;
+        snprintf(num, sizeof num, ", \"revision\": %d", te->revision);
+        str = tam_str_cat(str, num);
+        if (str == NULL) return GIZA_ERR_NOMEM;
+        str = tam_str_cat(str, ", ");
+        if (str == NULL) return GIZA_ERR_NOMEM;
+        str = append_json_kv_str(str, "exported_at", receipt_ts);
+        if (str == NULL) return GIZA_ERR_NOMEM;
+        str = tam_str_cat(str, ", ");
+        if (str == NULL) return GIZA_ERR_NOMEM;
+        str = append_json_kv_str(str, "note", te->note);
+        if (str == NULL) return GIZA_ERR_NOMEM;
+        str = tam_str_cat(str, "}");
+        if (str == NULL) return GIZA_ERR_NOMEM;
+    }
+    if (len > 0) {
+        str = tam_str_cat(str, "\n  ");
+        if (str == NULL) return GIZA_ERR_NOMEM;
+    }
+    str = tam_str_cat(str, "]\n}\n");
+    if (str == NULL) return GIZA_ERR_NOMEM;
+    return finish_export_str(str, out);
+}

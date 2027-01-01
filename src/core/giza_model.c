@@ -558,6 +558,14 @@ void giza_milestone_free(giza_milestone_t *ms) {
     memset(ms, 0, sizeof *ms);
 }
 
+void giza_time_entry_init(giza_time_entry_t *te) {
+    if (te == NULL) {
+        return;
+    }
+    memset(te, 0, sizeof *te);
+    te->revision = 1;
+}
+
 void giza_time_entry_free(giza_time_entry_t *te) {
     if (te == NULL) {
         return;
@@ -606,6 +614,10 @@ void giza_workspace_free(giza_workspace_t *ws) {
         giza_time_entry_free(&ws->time_entries[i]);
     }
     free(ws->time_entries);
+    for (i = 0; i < ws->time_months_len; i++) {
+        free(ws->time_months[i].month);
+    }
+    free(ws->time_months);
     giza_str_list_free(&ws->stray_tmps);
     giza_str_list_free(&ws->warnings);
     memset(ws, 0, sizeof *ws);
@@ -743,6 +755,29 @@ bool giza_valid_timestamp(const char *s) {
         return false;
     }
     return true;
+}
+
+bool giza_time_month_of(const char *ts, char buf[8]) {
+    if (!giza_valid_timestamp(ts) || buf == NULL) {
+        return false;
+    }
+    memcpy(buf, ts, 7);
+    buf[7] = '\0';
+    return true;
+}
+
+bool giza_valid_time_month(const char *month) {
+    int year = 0;
+    int mon = 0;
+
+    if (month == NULL || strlen(month) != 7 || month[4] != '-') {
+        return false;
+    }
+    if (!parse_digits(month, 4, &year) ||
+        !parse_digits(month + 5, 2, &mon)) {
+        return false;
+    }
+    return mon >= 1 && mon <= 12;
 }
 
 giza_err_t giza_now_utc(char buf[21]) {
@@ -978,6 +1013,130 @@ giza_err_t giza_workspace_add_milestone(giza_workspace_t *ws,
     }
     ws->milestones_len++;
     return GIZA_OK;
+}
+
+giza_time_entry_t *giza_workspace_find_time_entry(giza_workspace_t *ws,
+                                                  const char *id) {
+    size_t i;
+
+    if (ws == NULL || id == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < ws->time_entries_len; i++) {
+        if (ws->time_entries[i].id != NULL &&
+            strcmp(ws->time_entries[i].id, id) == 0) {
+            return &ws->time_entries[i];
+        }
+    }
+    return NULL;
+}
+
+const giza_time_entry_t *giza_workspace_find_time_entry_const(
+    const giza_workspace_t *ws, const char *id) {
+    size_t i;
+
+    if (ws == NULL || id == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < ws->time_entries_len; i++) {
+        if (ws->time_entries[i].id != NULL &&
+            strcmp(ws->time_entries[i].id, id) == 0) {
+            return &ws->time_entries[i];
+        }
+    }
+    return NULL;
+}
+
+giza_err_t giza_workspace_time_touch_month(giza_workspace_t *ws,
+                                           const char *month) {
+    size_t i;
+
+    if (ws == NULL || !giza_valid_time_month(month)) {
+        return GIZA_ERR_INVALID;
+    }
+    for (i = 0; i < ws->time_months_len; i++) {
+        if (strcmp(ws->time_months[i].month, month) == 0) {
+            ws->time_months[i].dirty = true;
+            return GIZA_OK;
+        }
+    }
+    if (ws->time_months_len == ws->time_months_cap) {
+        size_t new_cap = (ws->time_months_cap == 0)
+                             ? 4
+                             : tam_size_mul(ws->time_months_cap, 2);
+        giza_time_month_t *grown;
+
+        if (new_cap == SIZE_MAX) {
+            return GIZA_ERR_NOMEM;
+        }
+        grown = tam_reallocarray(ws->time_months, new_cap, sizeof *grown);
+        if (grown == NULL) {
+            return GIZA_ERR_NOMEM;
+        }
+        ws->time_months = grown;
+        ws->time_months_cap = new_cap;
+    }
+    ws->time_months[ws->time_months_len].month = strdup(month);
+    if (ws->time_months[ws->time_months_len].month == NULL) {
+        return GIZA_ERR_NOMEM;
+    }
+    ws->time_months[ws->time_months_len].disk_hash = 0;
+    ws->time_months[ws->time_months_len].dirty = true;
+    ws->time_months_len++;
+    return GIZA_OK;
+}
+
+giza_err_t giza_workspace_add_time_entry(giza_workspace_t *ws,
+                                         giza_time_entry_t *te,
+                                         giza_time_entry_t **out) {
+    char month[8];
+    giza_err_t err;
+
+    if (ws == NULL || te == NULL || te->id == NULL || te->start == NULL) {
+        return GIZA_ERR_INVALID;
+    }
+    if (!giza_valid_id(te->id) || !giza_valid_timestamp(te->start) ||
+        (te->end != NULL && !giza_valid_timestamp(te->end)) ||
+        (te->task_id != NULL && te->task_id[0] != '\0' &&
+         !giza_valid_id(te->task_id)) ||
+        (te->project_id != NULL && te->project_id[0] != '\0' &&
+         !giza_valid_id(te->project_id)) ||
+        te->revision < 1) {
+        return GIZA_ERR_INVALID;
+    }
+    if (te->end != NULL && strcmp(te->end, te->start) < 0) {
+        return GIZA_ERR_INVALID;
+    }
+    if (giza_workspace_find_time_entry(ws, te->id) != NULL) {
+        return GIZA_ERR_DUPLICATE;
+    }
+    if (!giza_time_month_of(te->start, month)) {
+        return GIZA_ERR_INVALID;
+    }
+    if (ws->time_entries_len == ws->time_entries_cap) {
+        size_t new_cap = (ws->time_entries_cap == 0)
+                             ? 8
+                             : tam_size_mul(ws->time_entries_cap, 2);
+        giza_time_entry_t *grown;
+
+        if (new_cap == SIZE_MAX) {
+            return GIZA_ERR_NOMEM;
+        }
+        grown = tam_reallocarray(ws->time_entries, new_cap, sizeof *grown);
+        if (grown == NULL) {
+            return GIZA_ERR_NOMEM;
+        }
+        ws->time_entries = grown;
+        ws->time_entries_cap = new_cap;
+    }
+    ws->time_entries[ws->time_entries_len] = *te;
+    memset(te, 0, sizeof *te);
+    if (out != NULL) {
+        *out = &ws->time_entries[ws->time_entries_len];
+    }
+    ws->time_entries_len++;
+    err = giza_workspace_time_touch_month(ws, month);
+    return err;
 }
 
 giza_err_t giza_task_set_state(giza_task_t *task, giza_task_state_t state,

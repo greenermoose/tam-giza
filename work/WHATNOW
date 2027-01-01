@@ -3,37 +3,36 @@ WHATNOW
 What tam-giza is doing now and what comes next. Read this first;
 revise it at the end of every session (work/README-work).
 
-Updated: 2027-01-01, with W12 (B1 and B2 fixed on dev)
+Updated: 2027-01-01, with W13 (0.3.1 implemented on dev)
 
 STATE
 
-  Version 0.3.0 on dev (installed to ~/.local/bin/tam-giza).
-  PH04 0.3.0 is implemented and awaiting Fred's acceptance: milestones
-  in milestones/<id>.md with baseline vs forecast slip, explicit
-  completions vs scope growth, and task recurrence (repeat:
-  fixed/after-done) whose completion spawns exactly one successor.
-  make test and make sanitize pass (headless Wayland outside the
-  sandbox, 0 idle wakeups), as do idol-check, check-lua55,
-  check-keys, and identical --tui/--gui --binds.
-  W11 confirmed milestones and initial recurrence in CLI, text mode
-  and the offscreen window. W12 fixes its two findings on dev
-  (71615f5, "Fix available" in a build Fred runs): B1 monthly
-  drift, via the persisted repeat_anchor cadence origin, and B2
-  successor loss, via repeat_of links, idempotent completion
-  with heal-on-retry, and successor-first saves in every mode.
-  make test and make sanitize pass again. See W10-W12 and
-  plans/P04-small-business.md.
+  Version 0.3.1 on dev (installed to ~/.local/bin/tam-giza).
+  Fred accepted 0.3.0 on 2027-01-01 (after the W12 B1/B2 fix was
+  reinstalled and its reproducer verified). PH04 0.3.1 is
+  implemented and awaiting Fred's trial: the correctable time
+  ledger in time/<YYYY-MM>.tsv (one running timer, manual
+  intervals, corrections that bump revision), CLI time
+  start/stop/add/correct/list/export, t / Shift+T timer keys in
+  text and window modes, per-task time lines in the shared
+  detail view, and dated CSV/JSON bookkeeping export (contract
+  version 1) whose receipts reconcile corrected re-exports.
+  make test and make sanitize pass (headless Wayland outside
+  the sandbox, 0 idle wakeups), as do idol-check, check-lua55,
+  check-keys, and identical --tui/--gui --binds. See W10-W13
+  and plans/P04-small-business.md.
 
 NEXT
 
-  1. Fred checks the B1/B2 fix in a build he runs, then decides
-     on the 0.3.0 trial.
-  2. On acceptance, mark 0.3.0 and start 0.3.1 (correctable time
-     ledger and bookkeeping export) per plans/P04-small-business.md.
+  1. Fred trials 0.3.1 (timer and manual entries, a correction,
+     an export and a corrected re-export) and decides.
+  2. On acceptance, mark 0.3.1 and start 0.3.2 (client reports
+     and todo.txt/VTODO interchange) per
+     plans/P04-small-business.md.
 
 WAITING FOR FRED
 
-  Fred's check of the B1/B2 fix and decision on the 0.3.0 trial.
+  Fred's trial of 0.3.1 and acceptance decision.
 
 WATCH OUT
 
@@ -56,3 +55,9 @@ WATCH OUT
   drift again (B1). Retrying done on a done recurring task
   heals a missing successor by design, so deleting a successor
   and re-running done recreates it (B2).
+  A time entry lives in the month of its start; correcting the
+  start across a month moves it and rewrites both month files.
+  Export stamps receipts only after the export file is written,
+  so a failed month save leaves the export safely re-runnable
+  at the same revisions. Builds before 0.3.1 ignore time/
+  entirely; do not treat a ledger file as corrupt on old builds.

@@ -1127,3 +1127,280 @@ giza_err_t giza_format_milestone(const giza_milestone_t *ms,
     s = append_body(s, ms->notes, ms->notes_len);
     return finish_tam_str(s, out, out_len);
 }
+
+/* --------------------------- time ledger --------------------------- */
+
+#define GIZA_TIME_LEDGER_HEADER \
+    "id\ttask_id\tproject_id\tstart\tend\tbillable\trevision\texported_at\tnote"
+
+void giza_time_entries_free(giza_time_entry_t *entries, size_t len) {
+    size_t i;
+
+    if (entries == NULL) {
+        return;
+    }
+    for (i = 0; i < len; i++) {
+        giza_time_entry_free(&entries[i]);
+    }
+    free(entries);
+}
+
+/* Unescape a note field (\t, \n, \\) into a heap string. */
+static giza_err_t unescape_note(tam_sv_t sv, char **out) {
+    char *buf = malloc(sv.len + 1);
+    size_t i;
+    size_t pos = 0;
+
+    if (buf == NULL) {
+        return GIZA_ERR_NOMEM;
+    }
+    for (i = 0; i < sv.len; i++) {
+        char c = sv.ptr[i];
+
+        if (c != '\\') {
+            buf[pos++] = c;
+            continue;
+        }
+        if (i + 1 >= sv.len) {
+            free(buf);
+            return GIZA_ERR_PARSE;
+        }
+        i++;
+        if (sv.ptr[i] == 't') {
+            buf[pos++] = '\t';
+        } else if (sv.ptr[i] == 'n') {
+            buf[pos++] = '\n';
+        } else if (sv.ptr[i] == '\\') {
+            buf[pos++] = '\\';
+        } else {
+            free(buf);
+            return GIZA_ERR_PARSE;
+        }
+    }
+    buf[pos] = '\0';
+    *out = buf;
+    return GIZA_OK;
+}
+
+static giza_err_t set_field(char **dst, tam_sv_t sv) {
+    if (sv.len == 0) {
+        free(*dst);
+        *dst = NULL;
+        return GIZA_OK;
+    }
+    return sv_to_cstr(sv, dst);
+}
+
+giza_err_t giza_parse_time_ledger(const char *text, size_t len,
+                                  giza_time_entry_t **out_entries,
+                                  size_t *out_len,
+                                  giza_parse_err_t *perr) {
+    giza_time_entry_t *entries = NULL;
+    size_t entries_len = 0;
+    size_t entries_cap = 0;
+    tam_sv_t rest;
+    tam_sv_t line;
+    size_t lineno = 0;
+    bool header_seen = false;
+    giza_err_t err;
+
+    if (out_entries == NULL || out_len == NULL ||
+        (text == NULL && len > 0)) {
+        set_perr(perr, 0, "invalid argument");
+        return GIZA_ERR_INVALID;
+    }
+    *out_entries = NULL;
+    *out_len = 0;
+    if (has_nul_byte(text, len)) {
+        set_perr(perr, 0, "embedded NUL byte in time ledger");
+        return GIZA_ERR_PARSE;
+    }
+
+    rest = tam_sv_from_parts(text, len);
+    while (tam_sv_next_line(&rest, &line)) {
+        tam_sv_t fields[9];
+        size_t nfields = 0;
+        tam_sv_t f;
+        tam_sv_t nxt;
+        bool more = true;
+        giza_time_entry_t te;
+        int revision = 0;
+
+        lineno++;
+        if (!header_seen) {
+            if (line.len == 0) {
+                continue;
+            }
+            if (!tam_sv_eq_cstr(line, GIZA_TIME_LEDGER_HEADER)) {
+                set_perr(perr, lineno, "invalid time ledger header");
+                err = GIZA_ERR_PARSE;
+                goto fail;
+            }
+            header_seen = true;
+            continue;
+        }
+        if (line.len == 0) {
+            continue;
+        }
+        {
+            tam_sv_t cur = line;
+
+            while (more) {
+                more = tam_sv_split_byte(cur, '\t', &f, &nxt);
+                if (nfields < 9) {
+                    fields[nfields] = f;
+                }
+                nfields++;
+                cur = nxt;
+            }
+        }
+        if (nfields != 9) {
+            set_perr(perr, lineno, "time entry needs exactly 9 fields");
+            err = GIZA_ERR_PARSE;
+            goto fail;
+        }
+
+        giza_time_entry_init(&te);
+        err = set_field(&te.id, fields[0]);
+        if (err == GIZA_OK) err = set_field(&te.task_id, fields[1]);
+        if (err == GIZA_OK) err = set_field(&te.project_id, fields[2]);
+        if (err == GIZA_OK) err = set_field(&te.start, fields[3]);
+        if (err == GIZA_OK) err = set_field(&te.end, fields[4]);
+        if (err == GIZA_OK) err = set_field(&te.exported_at, fields[7]);
+        if (err == GIZA_OK) err = unescape_note(fields[8], &te.note);
+        if (err != GIZA_OK) {
+            giza_time_entry_free(&te);
+            set_perr(perr, lineno,
+                     err == GIZA_ERR_PARSE ? "invalid note escape"
+                                           : "out of memory");
+            goto fail;
+        }
+        if (!parse_bool_sv(fields[5], &te.billable) ||
+            !parse_nonneg_int(fields[6], &revision) || revision < 1 ||
+            !giza_valid_id(te.id) ||
+            (te.task_id != NULL && !giza_valid_id(te.task_id)) ||
+            (te.project_id != NULL && !giza_valid_id(te.project_id)) ||
+            !giza_valid_timestamp(te.start) ||
+            (te.end != NULL &&
+             (!giza_valid_timestamp(te.end) ||
+              strcmp(te.end, te.start) < 0)) ||
+            (te.exported_at != NULL &&
+             !giza_valid_timestamp(te.exported_at))) {
+            giza_time_entry_free(&te);
+            set_perr(perr, lineno, "invalid time entry field");
+            err = GIZA_ERR_PARSE;
+            goto fail;
+        }
+        te.revision = revision;
+
+        if (entries_len == entries_cap) {
+            size_t new_cap = entries_cap == 0
+                                 ? 8
+                                 : tam_size_mul(entries_cap, 2);
+            giza_time_entry_t *grown;
+
+            if (new_cap == SIZE_MAX) {
+                giza_time_entry_free(&te);
+                err = GIZA_ERR_NOMEM;
+                goto fail;
+            }
+            grown = tam_reallocarray(entries, new_cap, sizeof *grown);
+            if (grown == NULL) {
+                giza_time_entry_free(&te);
+                err = GIZA_ERR_NOMEM;
+                goto fail;
+            }
+            entries = grown;
+            entries_cap = new_cap;
+        }
+        entries[entries_len++] = te;
+    }
+
+    if (!header_seen) {
+        set_perr(perr, 0, "missing time ledger header");
+        err = GIZA_ERR_PARSE;
+        goto fail;
+    }
+    *out_entries = entries;
+    *out_len = entries_len;
+    return GIZA_OK;
+
+fail:
+    giza_time_entries_free(entries, entries_len);
+    return err;
+}
+
+static tam_str_t append_escaped_note(tam_str_t s, const char *note) {
+    tam_str_t t;
+    const char *p;
+
+    if (s == NULL) {
+        return NULL;
+    }
+    if (note == NULL) {
+        return s;
+    }
+    for (p = note; *p != '\0'; p++) {
+        if (*p == '\t') {
+            t = tam_str_cat(s, "\\t");
+        } else if (*p == '\n') {
+            t = tam_str_cat(s, "\\n");
+        } else if (*p == '\\') {
+            t = tam_str_cat(s, "\\\\");
+        } else {
+            t = tam_str_cat_printf(s, "%c", *p);
+        }
+        if (t == NULL) {
+            tam_str_free(s);
+            return NULL;
+        }
+        s = t;
+    }
+    return s;
+}
+
+giza_err_t giza_format_time_ledger(const giza_time_entry_t *entries,
+                                   size_t len, char **out,
+                                   size_t *out_len) {
+    tam_str_t s;
+    size_t i;
+
+    if (out == NULL || (entries == NULL && len > 0)) {
+        return GIZA_ERR_INVALID;
+    }
+    s = tam_str_new(GIZA_TIME_LEDGER_HEADER "\n");
+    if (s == NULL) {
+        return GIZA_ERR_NOMEM;
+    }
+    for (i = 0; i < len; i++) {
+        const giza_time_entry_t *te = &entries[i];
+        tam_str_t t;
+
+        if (te->id == NULL || te->start == NULL) {
+            tam_str_free(s);
+            return GIZA_ERR_INVALID;
+        }
+        t = tam_str_cat_printf(
+            s, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t", te->id,
+            te->task_id != NULL ? te->task_id : "",
+            te->project_id != NULL ? te->project_id : "", te->start,
+            te->end != NULL ? te->end : "",
+            te->billable ? "true" : "false", te->revision,
+            te->exported_at != NULL ? te->exported_at : "");
+        if (t == NULL) {
+            tam_str_free(s);
+            return GIZA_ERR_NOMEM;
+        }
+        s = append_escaped_note(t, te->note);
+        if (s == NULL) {
+            return GIZA_ERR_NOMEM;
+        }
+        t = tam_str_cat(s, "\n");
+        if (t == NULL) {
+            tam_str_free(s);
+            return GIZA_ERR_NOMEM;
+        }
+        s = t;
+    }
+    return finish_tam_str(s, out, out_len);
+}

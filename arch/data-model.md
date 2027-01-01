@@ -18,7 +18,8 @@ Holds the open workspace directory and all loaded records:
 - `projects`: array of `GizaProject`.
 - `tasks`: array of `GizaTask`.
 - `milestones`: array of `GizaMilestone` (since `0.3.0`).
-- `time_entries`: array of `GizaTimeEntry` (empty until `PH04`).
+- `time_entries`: array of `GizaTimeEntry`, loaded from the
+  `time/<YYYY-MM>.tsv` ledgers (`0.3.1`).
 - `dirty` / `conflicts`: tracking for unsaved edits and external disk
   changes.
 
@@ -151,13 +152,44 @@ title, rule, milestone, and computed dates, and gain the link on
 their next save. Deleting a successor and retrying `done`
 recreates it.
 
-### Reserved `PH04` entities
+### Time entries (`0.3.1`)
 
-- **`GizaTimeEntry` (`0.3.1`):** `id` (stable entry ID), `task_id`
-  (optional), `project_id`, `start` (UTC timestamp), `end` (UTC
-  timestamp, empty while running), `billable` (bool), `note`,
-  `exported_at` (optional receipt timestamp), `revision` (int, bumped
-  on correction so re-exports reconcile cleanly).
+- **`GizaTimeEntry`:** `id` (`e-YYYYMMDD-NNNN` from the start date),
+  `task_id` (optional), `project_id` (optional), `start` (UTC
+  timestamp), `end` (UTC timestamp, empty while running), `billable`
+  (bool), `note`, `exported_at` (optional receipt timestamp),
+  `revision` (int, starts at 1, bumped on every correction).
+- An entry belongs to the ledger month of its `start`
+  (`time/<YYYY-MM>.tsv`); a correction that moves `start` across a
+  month boundary moves the entry with it. Saving rewrites the whole
+  affected month file(s) atomically, with the same conflict checks
+  as task files.
+- At most one entry per workspace is running (empty `end`) at a
+  time: starting a second timer is refused, naming the running
+  entry. Stopping sets `end`; corrections may set any field
+  (`start`, `end`, `task_id`, `project_id`, `billable`, `note`) and
+  bump `revision` without clearing `exported_at`, so a re-export of
+  a corrected entry reconciles as the same ID at a higher revision
+  instead of a new billable item.
+- `duration_seconds` is derived (`end - start`; running entries
+  measure to now) and is never stored.
+
+### Bookkeeping export (`0.3.1`, contract version 1)
+
+Export writes stopped entries only (running entries are excluded),
+selected by start date, sorted by (`start`, `id`). CSV and JSON
+carry the same columns in the same order:
+
+`id`, `task_id`, `project_id`, `start`, `end`, `billable`,
+`duration_seconds`, `revision`, `exported_at`, `note`
+
+`exported_at` in an export is the export's own receipt timestamp,
+also stamped onto each included entry; the JSON form wraps the
+entries as `{"contract": 1, "exported_at": ..., "entries": [...]}`.
+Re-exporting after a correction emits the same entry IDs with
+higher `revision` values, which is how the bookkeeping program
+reconciles corrections without duplicate billing. Invoicing,
+rates, taxes, and payments stay outside `tam-giza`.
 
 ## Derived availability and views
 

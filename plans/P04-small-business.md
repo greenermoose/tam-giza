@@ -1,7 +1,9 @@
 # P04: Small-business features
 
-- **Status:** in progress (0.3.0 implemented 2027-01-01, awaiting
-  Fred's trial; see work/W10-milestones-and-recurrence)
+- **Status:** in progress (0.3.0 done, accepted by Fred
+  2027-01-01; 0.3.1 implemented 2027-01-01, awaiting Fred's
+  trial; see work/W10-milestones-and-recurrence and
+  work/W13-time-ledger-0.3.1)
 - **Phase:** PH04
 
 ## Goal
@@ -82,5 +84,7 @@ export, scoped client status reports, and standards-based interchange.
 
 ## Open points
 
-- Exact CSV/JSON column names for the bookkeeping handoff will be
-  coordinated with Tamlinux's bookkeeping program when `0.3.1` starts.
+- Exact CSV/JSON column names for the bookkeeping handoff were
+  settled at `0.3.1` as export contract version 1 in
+  `arch/data-model.md` (no bookkeeping program exists yet to
+  coordinate with; the contract is versioned for it).

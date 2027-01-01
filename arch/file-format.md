@@ -110,8 +110,16 @@ id	task_id	project_id	start	end	billable	revision	exported_at	note
 e-20261230-0001	t-20261230-0001	p-20261230-001	2026-12-30T14:15:00Z	2026-12-30T15:00:00Z	true	1		Drafted quote options
 ```
 
-Tabs or newlines inside `note` are escaped on write (`\t`, `\n`) and
-unescaped on read.
+Tabs or newlines inside `note` are escaped on write (`\t`, `\n`, and
+`\\` for a literal backslash) and unescaped on read; any other escape
+is a parse error. Each line after the header has exactly nine
+tab-separated fields in header order; `billable` is `true` or
+`false`, `revision` is a positive integer, and a non-empty `end`
+must not precede `start`. The entry's month is its `start` month:
+saving rewrites the whole month file atomically (other months are
+untouched), and an external edit to the month file since load is a
+conflict, as for task files. Builds older than 0.3.1 do not scan
+`time/` and leave it untouched.
 
 ## Atomic writes and crash safety
 

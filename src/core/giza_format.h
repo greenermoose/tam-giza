@@ -65,6 +65,22 @@ giza_err_t giza_parse_milestone(const char *text, size_t len,
 giza_err_t giza_format_milestone(const giza_milestone_t *ms,
                                  char **out, size_t *out_len);
 
+/* Parse one monthly time ledger (time/<YYYY-MM>.tsv; arch/file-format.md).
+ * On success *out_entries is a heap array of *out_len initialized entries
+ * (caller frees with giza_time_entries_free). On error *out_entries is
+ * NULL and any partial entries are freed. */
+giza_err_t giza_parse_time_ledger(const char *text, size_t len,
+                                  giza_time_entry_t **out_entries,
+                                  size_t *out_len,
+                                  giza_parse_err_t *perr);
+
+/* Format entries as a canonical ledger file (fixed header row plus one
+ * line per entry, in the order given). Caller frees *out with free(). */
+giza_err_t giza_format_time_ledger(const giza_time_entry_t *entries,
+                                   size_t len, char **out, size_t *out_len);
+
+void giza_time_entries_free(giza_time_entry_t *entries, size_t len);
+
 #ifdef __cplusplus
 }
 #endif

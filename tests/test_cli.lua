@@ -593,6 +593,112 @@ test("retrying done heals a missing successor (B2)", function()
   check(has(out, "state: done"), "B2 parent ends done")
 end)
 
+test("time tracking and bookkeeping export (0.3.1)", function()
+  local ws = fresh_ws()
+  local rc, out, err
+
+  rc, out = run({ "-w", ws, "--today", "2027-01-15", "add",
+                  "--state", "next", "Widget job" })
+  eq(rc, 0, "time: add task exit")
+  local tid = out:gsub("^%s+", ""):gsub("%s+$", "")
+  eq(tid, "t-20270115-0001", "time: task id")
+
+  -- Manual interval lands in the monthly ledger with a stable ID.
+  rc, out, err = run({ "-w", ws, "time", "add",
+                       "--from", "2027-01-15T09:00:00Z",
+                       "--to", "2027-01-15T10:30:00Z",
+                       "--task", tid, "--billable",
+                       "--note", "Drafting, quote" })
+  eq(rc, 0, "time: add entry exit (stderr: " .. err .. ")")
+  check(has(out, "e-20270115-0001 added"), "time: entry id from start date")
+  local ledger = read_file(path(ws, "time/2027-01.tsv"))
+  check(ledger ~= nil and has(ledger, "e-20270115-0001\tt-20270115-0001"),
+        "time: ledger file holds the entry")
+
+  -- Timer: start, refuse a second start, stop.
+  rc, out = run({ "-w", ws, "time", "start", "--task", tid,
+                  "--at", "2027-01-15T11:00:00Z" })
+  eq(rc, 0, "time: start exit")
+  check(has(out, "e-20270115-0002 started"), "time: timer entry id")
+  rc, _, err = run({ "-w", ws, "time", "start",
+                     "--at", "2027-01-15T11:05:00Z" })
+  check(rc ~= 0, "time: second start refused")
+  check(has(err, "timer already running"), "time: refusal names the timer")
+  rc, out = run({ "-w", ws, "time", "stop",
+                  "--at", "2027-01-15T11:45:00Z" })
+  eq(rc, 0, "time: stop exit")
+  check(has(out, "stopped") and has(out, "45min"), "time: stop reports duration")
+  rc, _, err = run({ "-w", ws, "time", "stop" })
+  check(rc ~= 0 and has(err, "no timer running"), "time: stop with none running")
+
+  rc, out = run({ "-w", ws, "time", "list", "--tsv" })
+  eq(rc, 0, "time: list exit")
+  check(has(out, "e-20270115-0001") and has(out, "\t5400\t"),
+        "time: list --tsv shows duration_seconds")
+
+  -- First CSV export stamps receipts; correction bumps revision;
+  -- re-export reconciles by ID + revision, never a duplicate line.
+  local csv_path = path(ws, "export.csv")
+  rc, out, err = run({ "-w", ws, "time", "export", "--format", "csv",
+                       "--out", csv_path, "--at", "2027-01-15T12:00:00Z" })
+  eq(rc, 0, "time: csv export exit (stderr: " .. err .. ")")
+  local csv = read_file(csv_path) or ""
+  check(has(csv, "id,task_id,project_id,start,end,billable,"
+                 .. "duration_seconds,revision,exported_at,note"),
+        "time: csv contract header")
+  check(has(csv, ",5400,1,2027-01-15T12:00:00Z,\"Drafting, quote\""),
+        "time: csv quotes a comma note and stamps the receipt")
+
+  rc, out, err = run({ "-w", ws, "time", "correct", "e-20270115-0001",
+                       "--to", "2027-01-15T11:00:00Z",
+                       "--note", "Drafting, revised" })
+  eq(rc, 0, "time: correct exit (stderr: " .. err .. ")")
+  check(has(out, "corrected revision 2"), "time: correction bumps revision")
+
+  local json_path = path(ws, "export.json")
+  rc = run({ "-w", ws, "time", "correct", "e-20270115-0001",
+             "--to", "2027-01-15T08:00:00Z" })
+  check(rc ~= 0, "time: end before start refused")
+
+  rc, out, err = run({ "-w", ws, "time", "export", "--format", "json",
+                       "--out", json_path, "--at", "2027-01-15T13:00:00Z" })
+  eq(rc, 0, "time: json export exit (stderr: " .. err .. ")")
+  local json = read_file(json_path) or ""
+  check(has(json, "\"contract\": 1"), "time: json contract version")
+  check(has(json, "\"duration_seconds\": 7200"), "time: json corrected duration")
+  check(has(json, "\"revision\": 2"), "time: json corrected revision")
+
+  rc = run({ "-w", ws, "time", "export", "--format", "csv",
+             "--out", csv_path, "--at", "2027-01-15T14:00:00Z" })
+  eq(rc, 0, "time: re-export exit")
+  csv = read_file(csv_path) or ""
+  local _, count = csv:gsub("e%-20270115%-0001", "")
+  eq(count, 1, "time: re-export has no duplicate entry line")
+
+  rc, out = run({ "-w", ws, "show", "e-20270115-0001" })
+  eq(rc, 0, "time: show entry exit")
+  check(has(out, "revision: 2") and has(out, "exported_at: 2027-01-15T14:00:00Z"),
+        "time: show reports revision and latest receipt")
+
+  -- Date-bounded export and running-entry exclusion.
+  rc = run({ "-w", ws, "time", "export", "--format", "csv", "--out", csv_path,
+             "--from", "2027-02-01", "--to", "2027-02-28",
+             "--at", "2027-02-01T12:00:00Z" })
+  eq(rc, 0, "time: bounded export exit")
+  csv = read_file(csv_path) or ""
+  check(not has(csv, "e-20270115"), "time: bounded export excludes January")
+
+  rc = run({ "-w", ws, "time", "start", "--at", "2027-01-16T09:00:00Z" })
+  eq(rc, 0, "time: start for exclusion exit")
+  rc = run({ "-w", ws, "time", "export", "--format", "csv", "--out", csv_path,
+             "--at", "2027-01-16T10:00:00Z" })
+  eq(rc, 0, "time: export with running exit")
+  csv = read_file(csv_path) or ""
+  check(not has(csv, "e-20270116"), "time: running entry excluded from export")
+  rc = run({ "-w", ws, "time", "stop", "--at", "2027-01-16T09:30:00Z" })
+  eq(rc, 0, "time: final stop exit")
+end)
+
 cleanup()
 if failures > 0 then
   io.stderr:write(string.format("%d CLI test failure(s)\n", failures))

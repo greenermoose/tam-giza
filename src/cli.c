@@ -48,11 +48,13 @@ static void print_usage(FILE *out) {
         "                                      next, waiting, projects,\n"
         "                                      milestones, stale,\n"
         "                                      search <query>, all\n"
-        "  show <id>                           show a task, project, or milestone\n"
+        "  show <id>                           show a task, project, milestone, or time entry\n"
         "  edit <id> [options]                 change a task\n"
         "  done <id> [--cancel]                complete (or cancel) a task;\n"
         "                                      a recurring task spawns its successor\n"
         "  milestone add|list|show|edit        manage milestones (0.3.0)\n"
+        "  time start|stop|add|correct|list|export\n"
+        "                                      track time; export for bookkeeping (0.3.1)\n"
         "  check [--clean-tmp]                 check workspace integrity\n"
         "  --tui                               text mode on libtam-tui\n"
         "  --gui                               window mode on tam-atom\n"
@@ -105,6 +107,20 @@ static void print_subcommand_usage(FILE *out, const char *cmd) {
             "  edit <id> [--name <text>] [--project <id|slug|none>]\n"
             "      [--baseline <date|none>] [--target <date|none>]\n"
             "      [--condition <text>] [--status <open|done|dropped>]\n");
+    } else if (strcmp(cmd, "time") == 0) {
+        fprintf(out,
+            "Usage: tam-giza time <start|stop|add|correct|list|export> [options]\n"
+            "  start [--task <id>] [--project <id|slug>] [--billable]\n"
+            "        [--note <text>] [--at <timestamp>]\n"
+            "  stop [<entry-id>] [--at <timestamp>]\n"
+            "  add --from <ts> --to <ts> [--task <id>] [--project <id|slug>]\n"
+            "      [--billable] [--note <text>]\n"
+            "  correct <entry-id> [--from <ts>] [--to <ts|none>]\n"
+            "      [--task <id|none>] [--project <id|slug|none>]\n"
+            "      [--billable <true|false>] [--note <text>]\n"
+            "  list [--tsv] [--month <YYYY-MM>]\n"
+            "  export --format <csv|json> --out <file>\n"
+            "         [--from <date>] [--to <date>] [--at <timestamp>]\n");
     } else if (strcmp(cmd, "init") == 0) {
         fprintf(out, "Usage: tam-giza init\n");
     } else if (strcmp(cmd, "tui") == 0) {
@@ -1309,6 +1325,558 @@ out:
 
 /* ------------------------------- show ---------------------------------- */
 
+/* ------------------------------- time -------------------------------- */
+
+static void print_time_entry_show(const giza_time_entry_t *te,
+                                  const char *now_utc) {
+    char dur[32];
+    int64_t secs = giza_time_entry_seconds(te, now_utc);
+
+    printf("id: %s\n", te->id);
+    printf("task: %s\n", te->task_id != NULL ? te->task_id : "-");
+    printf("project: %s\n", te->project_id != NULL ? te->project_id : "-");
+    printf("start: %s\n", te->start);
+    printf("end: %s\n", te->end != NULL ? te->end : "(running)");
+    printf("billable: %s\n", te->billable ? "true" : "false");
+    printf("revision: %d\n", te->revision);
+    printf("exported_at: %s\n",
+           te->exported_at != NULL ? te->exported_at : "-");
+    if (secs >= 0) {
+        printf("duration_seconds: %lld\n", (long long)secs);
+        giza_time_format_duration(secs, dur, sizeof dur);
+        printf("duration: %s\n", dur);
+    }
+    printf("note: %s\n", te->note != NULL ? te->note : "");
+}
+
+static void print_time_entry_human(const giza_time_entry_t *te,
+                                   const char *now_utc) {
+    char dur[32];
+    int64_t secs = giza_time_entry_seconds(te, now_utc);
+
+    if (secs >= 0) {
+        giza_time_format_duration(secs, dur, sizeof dur);
+    } else {
+        snprintf(dur, sizeof dur, "?");
+    }
+    printf("%s  %s..%s  %s  %s%s%s%s%s rev%d%s%s\n", te->id, te->start,
+           te->end != NULL ? te->end : "running", dur,
+           te->billable ? "billable" : "not-billable",
+           te->task_id != NULL ? " task:" : "",
+           te->task_id != NULL ? te->task_id : "",
+           te->project_id != NULL ? " project:" : "",
+           te->project_id != NULL ? te->project_id : "", te->revision,
+           te->note != NULL && te->note[0] != '\0' ? " " : "",
+           te->note != NULL ? te->note : "");
+}
+
+static void print_time_entry_tsv(const giza_time_entry_t *te,
+                                 const char *now_utc) {
+    char *note = tsv_sanitize(te->note);
+    int64_t secs = giza_time_entry_seconds(te, now_utc);
+
+    printf("%s\t%s\t%s\t%s\t%s\t%s\t%lld\t%d\t%s\t%s\n", te->id,
+           te->task_id != NULL ? te->task_id : "",
+           te->project_id != NULL ? te->project_id : "", te->start,
+           te->end != NULL ? te->end : "",
+           te->billable ? "true" : "false", (long long)secs, te->revision,
+           te->exported_at != NULL ? te->exported_at : "",
+           note != NULL ? note : "");
+    free(note);
+}
+
+static int cmp_time_ptr(const void *a, const void *b) {
+    const giza_time_entry_t *ea = *(const giza_time_entry_t *const *)a;
+    const giza_time_entry_t *eb = *(const giza_time_entry_t *const *)b;
+    int by_start = strcmp(ea->start, eb->start);
+
+    return by_start != 0 ? by_start : strcmp(ea->id, eb->id);
+}
+
+/* Resolve a --task/--project option pair to stored IDs. On EXIT_OK,
+ * the project out-param holds the resolved project ID (or NULL). */
+static int resolve_time_refs(const giza_workspace_t *ws,
+                             const char *task_id, const char *project_ref,
+                             const char **out_project_id) {
+    *out_project_id = NULL;
+    if (task_id != NULL &&
+        giza_workspace_find_task_const(ws, task_id) == NULL) {
+        fprintf(stderr, "tam-giza: task '%s' not found\n", task_id);
+        return EXIT_FAIL;
+    }
+    if (project_ref != NULL) {
+        const giza_project_t *project =
+            giza_workspace_resolve_project_const(ws, project_ref);
+
+        if (project == NULL) {
+            fprintf(stderr, "tam-giza: project '%s' not found\n",
+                    project_ref);
+            return EXIT_FAIL;
+        }
+        *out_project_id = project->id;
+    }
+    return EXIT_OK;
+}
+
+static int cmd_time(int argc, char **argv, const cli_globals_t *g) {
+    giza_workspace_t ws;
+    char *path = NULL;
+    char today[11];
+    const char *action;
+    int code = EXIT_OK;
+    giza_err_t err;
+    char now[21];
+    size_t i;
+
+    if (argc < 2 || strcmp(argv[1], "--help") == 0) {
+        print_subcommand_usage(stdout, "time");
+        return argc < 2 ? EXIT_USAGE : EXIT_OK;
+    }
+    action = argv[1];
+    if (strcmp(action, "start") != 0 && strcmp(action, "stop") != 0 &&
+        strcmp(action, "add") != 0 && strcmp(action, "correct") != 0 &&
+        strcmp(action, "list") != 0 && strcmp(action, "export") != 0) {
+        fprintf(stderr, "tam-giza: unknown time action '%s' "
+                        "(want start, stop, add, correct, list, or export)\n",
+                action);
+        return EXIT_USAGE;
+    }
+    code = load_workspace(g, &ws, &path, today);
+    if (code != EXIT_OK) {
+        return code;
+    }
+    if (giza_now_utc(now) != GIZA_OK) {
+        fprintf(stderr, "tam-giza: cannot read current time\n");
+        code = EXIT_FAIL;
+        goto out;
+    }
+
+    if (strcmp(action, "start") == 0 || strcmp(action, "add") == 0) {
+        const char *task_id = NULL;
+        const char *project_ref = NULL;
+        const char *project_id = NULL;
+        const char *note = NULL;
+        const char *at = NULL;
+        const char *from_ts = NULL;
+        const char *to_ts = NULL;
+        bool billable = false;
+        giza_time_entry_t *entry = NULL;
+        char dur[32];
+
+        for (i = 2; i < (size_t)argc; i++) {
+            const char *arg = argv[i];
+
+            if (strcmp(arg, "--task") == 0) {
+                code = take_value(argc, argv, &i, arg, &task_id);
+            } else if (strcmp(arg, "--project") == 0) {
+                code = take_value(argc, argv, &i, arg, &project_ref);
+            } else if (strcmp(arg, "--note") == 0) {
+                code = take_value(argc, argv, &i, arg, &note);
+            } else if (strcmp(arg, "--billable") == 0) {
+                billable = true;
+            } else if (strcmp(arg, "--at") == 0 && strcmp(action, "start") == 0) {
+                code = take_value(argc, argv, &i, arg, &at);
+            } else if (strcmp(arg, "--from") == 0 &&
+                       strcmp(action, "add") == 0) {
+                code = take_value(argc, argv, &i, arg, &from_ts);
+            } else if (strcmp(arg, "--to") == 0 &&
+                       strcmp(action, "add") == 0) {
+                code = take_value(argc, argv, &i, arg, &to_ts);
+            } else {
+                fprintf(stderr, "tam-giza: unknown option '%s'\n", arg);
+                code = EXIT_USAGE;
+            }
+            if (code != EXIT_OK) goto out;
+        }
+        code = resolve_time_refs(&ws, task_id, project_ref, &project_id);
+        if (code != EXIT_OK) goto out;
+
+        if (strcmp(action, "start") == 0) {
+            const giza_time_entry_t *running =
+                giza_time_running_const(&ws);
+
+            if (at != NULL && !giza_valid_timestamp(at)) {
+                fprintf(stderr, "tam-giza: --at: invalid timestamp '%s'\n", at);
+                code = EXIT_USAGE;
+                goto out;
+            }
+            if (running != NULL) {
+                fprintf(stderr,
+                        "tam-giza: timer already running: %s started %s "
+                        "(stop it first)\n",
+                        running->id, running->start);
+                code = EXIT_FAIL;
+                goto out;
+            }
+            err = giza_time_start(&ws, task_id, project_id,
+                                  at != NULL ? at : now, billable, note,
+                                  &entry);
+            if (err != GIZA_OK) {
+                code = err_exit(err, "start timer");
+                goto out;
+            }
+            err = giza_save_time_entries(&ws);
+            if (err != GIZA_OK) {
+                code = err_exit(err, "save time entry");
+                goto out;
+            }
+            printf("%s started %s\n", entry->id, entry->start);
+        } else {
+            if (from_ts == NULL || to_ts == NULL) {
+                fprintf(stderr, "tam-giza: time add needs --from and --to\n");
+                code = EXIT_USAGE;
+                goto out;
+            }
+            if (!giza_valid_timestamp(from_ts) ||
+                !giza_valid_timestamp(to_ts)) {
+                fprintf(stderr, "tam-giza: invalid --from/--to timestamp\n");
+                code = EXIT_USAGE;
+                goto out;
+            }
+            err = giza_time_add(&ws, task_id, project_id, from_ts, to_ts,
+                                billable, note, &entry);
+            if (err != GIZA_OK) {
+                code = err_exit(err, "add time entry");
+                goto out;
+            }
+            err = giza_save_time_entries(&ws);
+            if (err != GIZA_OK) {
+                code = err_exit(err, "save time entry");
+                goto out;
+            }
+            giza_time_format_duration(
+                giza_time_entry_seconds(entry, NULL), dur, sizeof dur);
+            printf("%s added %s..%s (%s)\n", entry->id, entry->start,
+                   entry->end, dur);
+        }
+        goto out;
+    }
+
+    if (strcmp(action, "stop") == 0) {
+        const char *entry_id = NULL;
+        const char *at = NULL;
+        giza_time_entry_t *entry = NULL;
+        char dur[32];
+
+        for (i = 2; i < (size_t)argc; i++) {
+            if (strcmp(argv[i], "--at") == 0) {
+                code = take_value(argc, argv, &i, "--at", &at);
+                if (code != EXIT_OK) goto out;
+            } else if (argv[i][0] != '-' && entry_id == NULL) {
+                entry_id = argv[i];
+            } else {
+                fprintf(stderr, "tam-giza: unknown option '%s'\n", argv[i]);
+                code = EXIT_USAGE;
+                goto out;
+            }
+        }
+        if (at != NULL && !giza_valid_timestamp(at)) {
+            fprintf(stderr, "tam-giza: --at: invalid timestamp '%s'\n", at);
+            code = EXIT_USAGE;
+            goto out;
+        }
+        if (entry_id == NULL && giza_time_running_const(&ws) == NULL) {
+            fprintf(stderr, "tam-giza: no timer running\n");
+            code = EXIT_FAIL;
+            goto out;
+        }
+        err = giza_time_stop(&ws, entry_id, at != NULL ? at : now, &entry);
+        if (err != GIZA_OK) {
+            code = err_exit(err, "stop timer");
+            goto out;
+        }
+        err = giza_save_time_entries(&ws);
+        if (err != GIZA_OK) {
+            code = err_exit(err, "save time entry");
+            goto out;
+        }
+        giza_time_format_duration(
+            giza_time_entry_seconds(entry, NULL), dur, sizeof dur);
+        printf("%s stopped %s (%s)\n", entry->id, entry->end, dur);
+        goto out;
+    }
+
+    if (strcmp(action, "correct") == 0) {
+        giza_time_correction_t corr;
+        const char *entry_id = NULL;
+        const char *task_arg = NULL;
+        const char *project_arg = NULL;
+        const giza_time_entry_t *entry;
+
+        memset(&corr, 0, sizeof corr);
+        corr.billable = -1;
+        for (i = 2; i < (size_t)argc; i++) {
+            const char *arg = argv[i];
+
+            if (strcmp(arg, "--from") == 0) {
+                code = take_value(argc, argv, &i, arg, &corr.start);
+            } else if (strcmp(arg, "--to") == 0) {
+                code = take_value(argc, argv, &i, arg, &corr.end);
+            } else if (strcmp(arg, "--task") == 0) {
+                code = take_value(argc, argv, &i, arg, &task_arg);
+            } else if (strcmp(arg, "--project") == 0) {
+                code = take_value(argc, argv, &i, arg, &project_arg);
+            } else if (strcmp(arg, "--note") == 0) {
+                code = take_value(argc, argv, &i, arg, &corr.note);
+            } else if (strcmp(arg, "--billable") == 0) {
+                const char *val = NULL;
+
+                code = take_value(argc, argv, &i, arg, &val);
+                if (code == EXIT_OK) {
+                    if (strcmp(val, "true") == 0) {
+                        corr.billable = 1;
+                    } else if (strcmp(val, "false") == 0) {
+                        corr.billable = 0;
+                    } else {
+                        fprintf(stderr,
+                                "tam-giza: --billable expects true or false\n");
+                        code = EXIT_USAGE;
+                    }
+                }
+            } else if (arg[0] != '-' && entry_id == NULL) {
+                entry_id = arg;
+            } else {
+                fprintf(stderr, "tam-giza: unknown option '%s'\n", arg);
+                code = EXIT_USAGE;
+            }
+            if (code != EXIT_OK) goto out;
+        }
+        if (entry_id == NULL) {
+            fprintf(stderr, "tam-giza: time correct needs an entry ID\n");
+            code = EXIT_USAGE;
+            goto out;
+        }
+        if (corr.start != NULL && !giza_valid_timestamp(corr.start)) {
+            fprintf(stderr, "tam-giza: --from: invalid timestamp '%s'\n",
+                    corr.start);
+            code = EXIT_USAGE;
+            goto out;
+        }
+        if (corr.end != NULL && strcmp(corr.end, "none") == 0) {
+            corr.end = "";
+        } else if (corr.end != NULL && !giza_valid_timestamp(corr.end)) {
+            fprintf(stderr, "tam-giza: --to: invalid timestamp '%s'\n",
+                    corr.end);
+            code = EXIT_USAGE;
+            goto out;
+        }
+        if (task_arg != NULL) {
+            if (strcmp(task_arg, "none") == 0) {
+                corr.task_id = "";
+            } else if (giza_workspace_find_task_const(&ws, task_arg) ==
+                       NULL) {
+                fprintf(stderr, "tam-giza: task '%s' not found\n", task_arg);
+                code = EXIT_FAIL;
+                goto out;
+            } else {
+                corr.task_id = task_arg;
+            }
+        }
+        if (project_arg != NULL) {
+            if (strcmp(project_arg, "none") == 0) {
+                corr.project_id = "";
+            } else {
+                const giza_project_t *project =
+                    giza_workspace_resolve_project_const(&ws, project_arg);
+
+                if (project == NULL) {
+                    fprintf(stderr, "tam-giza: project '%s' not found\n",
+                            project_arg);
+                    code = EXIT_FAIL;
+                    goto out;
+                }
+                corr.project_id = project->id;
+            }
+        }
+        err = giza_time_correct(&ws, entry_id, &corr);
+        if (err != GIZA_OK) {
+            if (err == GIZA_ERR_NOT_FOUND) {
+                fprintf(stderr, "tam-giza: no time entry with ID '%s'\n",
+                        entry_id);
+                code = EXIT_FAIL;
+            } else {
+                code = err_exit(err, "correct time entry");
+            }
+            goto out;
+        }
+        err = giza_save_time_entries(&ws);
+        if (err != GIZA_OK) {
+            code = err_exit(err, "save time entry");
+            goto out;
+        }
+        entry = giza_workspace_find_time_entry_const(&ws, entry_id);
+        printf("%s corrected revision %d\n", entry_id,
+               entry != NULL ? entry->revision : 0);
+        goto out;
+    }
+
+    if (strcmp(action, "list") == 0) {
+        bool tsv = false;
+        const char *month = NULL;
+        const giza_time_entry_t **sorted = NULL;
+        size_t sorted_len = 0;
+        size_t pos = 0;
+
+        for (i = 2; i < (size_t)argc; i++) {
+            if (strcmp(argv[i], "--tsv") == 0) {
+                tsv = true;
+            } else if (strcmp(argv[i], "--month") == 0) {
+                code = take_value(argc, argv, &i, "--month", &month);
+                if (code != EXIT_OK) goto out;
+            } else {
+                fprintf(stderr, "tam-giza: unknown option '%s'\n", argv[i]);
+                code = EXIT_USAGE;
+                goto out;
+            }
+        }
+        if (month != NULL && !giza_valid_time_month(month)) {
+            fprintf(stderr, "tam-giza: invalid month '%s' (expected YYYY-MM)\n",
+                    month);
+            code = EXIT_USAGE;
+            goto out;
+        }
+        if (ws.time_entries_len > 0) {
+            sorted = malloc(ws.time_entries_len * sizeof *sorted);
+            if (sorted == NULL) {
+                code = err_exit(GIZA_ERR_NOMEM, "list time entries");
+                goto out;
+            }
+        }
+        for (i = 0; i < ws.time_entries_len; i++) {
+            char entry_month[8];
+
+            if (month != NULL &&
+                (!giza_time_month_of(ws.time_entries[i].start,
+                                     entry_month) ||
+                 strcmp(entry_month, month) != 0)) {
+                continue;
+            }
+            sorted[sorted_len++] = &ws.time_entries[i];
+        }
+        if (sorted_len > 1) {
+            qsort(sorted, sorted_len, sizeof *sorted, cmp_time_ptr);
+        }
+        for (pos = 0; pos < sorted_len; pos++) {
+            if (tsv) {
+                print_time_entry_tsv(sorted[pos], now);
+            } else {
+                print_time_entry_human(sorted[pos], now);
+            }
+        }
+        free(sorted);
+        goto out;
+    }
+
+    if (strcmp(action, "export") == 0) {
+        const char *format = NULL;
+        const char *out_file = NULL;
+        const char *from_date = NULL;
+        const char *to_date = NULL;
+        const char *at = NULL;
+        const giza_time_entry_t **sel = NULL;
+        size_t sel_len = 0;
+        char *text_buf = NULL;
+        int rc;
+
+        for (i = 2; i < (size_t)argc; i++) {
+            const char *arg = argv[i];
+
+            if (strcmp(arg, "--format") == 0) {
+                code = take_value(argc, argv, &i, arg, &format);
+            } else if (strcmp(arg, "--out") == 0) {
+                code = take_value(argc, argv, &i, arg, &out_file);
+            } else if (strcmp(arg, "--from") == 0) {
+                code = take_value(argc, argv, &i, arg, &from_date);
+            } else if (strcmp(arg, "--to") == 0) {
+                code = take_value(argc, argv, &i, arg, &to_date);
+            } else if (strcmp(arg, "--at") == 0) {
+                code = take_value(argc, argv, &i, arg, &at);
+            } else {
+                fprintf(stderr, "tam-giza: unknown option '%s'\n", arg);
+                code = EXIT_USAGE;
+            }
+            if (code != EXIT_OK) goto out;
+        }
+        if (format == NULL || out_file == NULL) {
+            fprintf(stderr,
+                    "tam-giza: time export needs --format and --out\n");
+            code = EXIT_USAGE;
+            goto out;
+        }
+        if (strcmp(format, "csv") != 0 && strcmp(format, "json") != 0) {
+            fprintf(stderr, "tam-giza: --format expects csv or json\n");
+            code = EXIT_USAGE;
+            goto out;
+        }
+        if (at != NULL && !giza_valid_timestamp(at)) {
+            fprintf(stderr, "tam-giza: --at: invalid timestamp '%s'\n", at);
+            code = EXIT_USAGE;
+            goto out;
+        }
+        err = giza_time_export_select(&ws, from_date, to_date, &sel,
+                                      &sel_len);
+        if (err != GIZA_OK) {
+            code = err_exit(err, "select entries to export");
+            goto out;
+        }
+        if (strcmp(format, "csv") == 0) {
+            err = giza_time_export_csv(sel, sel_len,
+                                       at != NULL ? at : now, &text_buf);
+        } else {
+            err = giza_time_export_json(sel, sel_len,
+                                        at != NULL ? at : now, &text_buf);
+        }
+        if (err != GIZA_OK) {
+            giza_time_export_selection_free(sel);
+            code = err_exit(err, "build export");
+            goto out;
+        }
+        rc = tam_fs_write_atomic(out_file, text_buf, strlen(text_buf),
+                                 TAM_FS_KEEP_MODE, 0644);
+        free(text_buf);
+        if (rc < 0) {
+            giza_time_export_selection_free(sel);
+            fprintf(stderr, "tam-giza: cannot write export '%s'\n", out_file);
+            code = EXIT_FAIL;
+            goto out;
+        }
+        /* Stamp receipts only now that the file holds them; a failed
+         * save leaves the export re-runnable at the same revisions. */
+        for (i = 0; i < sel_len; i++) {
+            giza_time_entry_t *entry = (giza_time_entry_t *)sel[i];
+            char month[8];
+
+            err = giza_set_str(&entry->exported_at,
+                               at != NULL ? at : now);
+            if (err == GIZA_OK && giza_time_month_of(entry->start, month)) {
+                err = giza_workspace_time_touch_month(&ws, month);
+            }
+            if (err != GIZA_OK) {
+                giza_time_export_selection_free(sel);
+                code = err_exit(err, "stamp export receipts");
+                goto out;
+            }
+        }
+        giza_time_export_selection_free(sel);
+        err = giza_save_time_entries(&ws);
+        if (err != GIZA_OK) {
+            fprintf(stderr,
+                    "tam-giza: export written to '%s' but receipts could "
+                    "not be saved: %s\n",
+                    out_file, giza_err_str(err));
+            code = err_exit(err, "save export receipts");
+            goto out;
+        }
+        printf("exported %zu entries to %s\n", sel_len, out_file);
+        goto out;
+    }
+
+out:
+    giza_workspace_free(&ws);
+    free(path);
+    return code;
+}
+
 static int cmd_show(int argc, char **argv, const cli_globals_t *g) {
     giza_workspace_t ws;
     char *path = NULL;
@@ -1437,9 +2005,23 @@ static int cmd_show(int argc, char **argv, const cli_globals_t *g) {
             const giza_milestone_t *ms =
                 giza_workspace_find_milestone_const(&ws, id);
             if (ms == NULL) {
-                fprintf(stderr, "tam-giza: no task, project, or milestone "
-                                "with ID '%s'\n", id);
-                code = EXIT_FAIL;
+                const giza_time_entry_t *te =
+                    giza_workspace_find_time_entry_const(&ws, id);
+                if (te == NULL) {
+                    fprintf(stderr,
+                            "tam-giza: no task, project, milestone, or "
+                            "time entry with ID '%s'\n", id);
+                    code = EXIT_FAIL;
+                    goto out;
+                }
+                {
+                    char now_buf[21];
+
+                    if (giza_now_utc(now_buf) != GIZA_OK) {
+                        snprintf(now_buf, sizeof now_buf, "%s", te->start);
+                    }
+                    print_time_entry_show(te, now_buf);
+                }
                 goto out;
             }
             printf("id: %s\n", ms->id);
@@ -2075,6 +2657,8 @@ int giza_cli_main(int argc, char **argv) {
         code = cmd_done(sub_argc, sub, &g);
     } else if (strcmp(cmd, "milestone") == 0) {
         code = cmd_milestone(sub_argc, sub, &g);
+    } else if (strcmp(cmd, "time") == 0) {
+        code = cmd_time(sub_argc, sub, &g);
     } else if (strcmp(cmd, "check") == 0) {
         code = cmd_check(sub_argc, sub, &g);
     } else {

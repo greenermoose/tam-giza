@@ -3,11 +3,12 @@
 Project management for a solopreneur or a small business, in text and in
 a window.
 
-- **Current version:** 0.3.0 on `dev` (PH03 accepted 2027-01-01;
-  PH04 0.3.0 implemented 2027-01-01, awaiting Fred's trial)
+- **Current version:** 0.3.1 on `dev` (PH03 accepted 2027-01-01;
+  PH04 0.3.0 accepted by Fred 2027-01-01; 0.3.1 implemented
+  2027-01-01, awaiting Fred's trial)
 - **Progress:** 3 of 4 phases done (PH01, PH02, PH03); PH04
-  (small-business features) is in progress with 0.3.0 implemented
-  and awaiting Fred's trial.
+  (small-business features) is in progress with 0.3.0 done and
+  0.3.1 implemented and awaiting Fred's trial.
 - **Versioning:** 0.0.x is research and documents; each later phase
   takes a minor version range, and each milestone a minor version.
 
@@ -70,8 +71,8 @@ a window.
 
 | Version | Milestone | Status |
 | --- | --- | --- |
-| 0.3.0 | Milestones (baseline vs forecast) and explicit recurrence | Implemented 2027-01-01, awaiting Fred's trial |
-| 0.3.1 | Correctable time ledger and bookkeeping CSV/JSON export | Planned |
+| 0.3.0 | Milestones (baseline vs forecast) and explicit recurrence | Done (2027-01-01, accepted by Fred) |
+| 0.3.1 | Correctable time ledger and bookkeeping CSV/JSON export | Implemented 2027-01-01, awaiting Fred's trial |
 | 0.3.2 | Scoped client status reports and `todo.txt` / `VTODO` interchange | Planned |
 
 ## How a milestone is done

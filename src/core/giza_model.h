@@ -221,19 +221,29 @@ typedef struct giza_milestone {
     bool                    read_only;    /* true if format_version > supported */
 } giza_milestone_t;
 
-/* Reserved PH04 entity (empty until 0.3.1). */
+/* GizaTimeEntry (0.3.1; arch/data-model.md "Time entries"). All
+ * strings are owned by the struct. `end` is NULL while running. */
 
 typedef struct giza_time_entry {
     char *id;
-    char *task_id;
-    char *project_id;
-    char *start;
-    char *end;
+    char *task_id;     /* optional */
+    char *project_id;  /* optional */
+    char *start;       /* UTC timestamp */
+    char *end;         /* UTC timestamp, or NULL while running */
     bool  billable;
-    int   revision;
-    char *exported_at;
+    int   revision;    /* starts at 1; bumped on correction */
+    char *exported_at; /* optional export receipt timestamp */
     char *note;
 } giza_time_entry_t;
+
+/* One monthly ledger file (time/<YYYY-MM>.tsv) known to the workspace,
+ * with its on-disk hash for conflict detection. Months are registered
+ * on load and whenever an entry is added or moved into them. */
+typedef struct giza_time_month {
+    char    *month;      /* YYYY-MM */
+    uint64_t disk_hash;  /* 0 when the file does not exist yet */
+    bool     dirty;
+} giza_time_month_t;
 
 /* GizaWorkspace (arch/data-model.md). */
 typedef struct giza_workspace {
@@ -264,6 +274,10 @@ typedef struct giza_workspace {
     size_t             time_entries_len;
     size_t             time_entries_cap;
 
+    giza_time_month_t *time_months;
+    size_t             time_months_len;
+    size_t             time_months_cap;
+
     bool               dirty;
     size_t             conflicts;
     giza_str_list_t    stray_tmps;
@@ -279,7 +293,14 @@ void giza_task_free(giza_task_t *task);
 
 void giza_milestone_init(giza_milestone_t *ms);
 void giza_milestone_free(giza_milestone_t *ms);
+void giza_time_entry_init(giza_time_entry_t *te);
 void giza_time_entry_free(giza_time_entry_t *te);
+
+/* Copy the YYYY-MM ledger month of a UTC timestamp into buf (8 bytes).
+ * Returns false when ts is not a valid timestamp. */
+bool giza_time_month_of(const char *ts, char buf[8]);
+/* True when month is a valid YYYY-MM ledger name. */
+bool giza_valid_time_month(const char *month);
 
 void giza_workspace_init(giza_workspace_t *ws);
 void giza_workspace_free(giza_workspace_t *ws);
@@ -331,6 +352,25 @@ giza_err_t giza_workspace_add_task(giza_workspace_t *ws,
 giza_err_t giza_workspace_add_milestone(giza_workspace_t *ws,
                                         giza_milestone_t *ms,
                                         giza_milestone_t **out);
+
+/* Time-entry lookup and registration (0.3.1). Borrowed pointers expire
+ * on array growth or giza_workspace_free. */
+giza_time_entry_t *giza_workspace_find_time_entry(giza_workspace_t *ws,
+                                                  const char *id);
+const giza_time_entry_t *giza_workspace_find_time_entry_const(
+    const giza_workspace_t *ws, const char *id);
+
+/* Append a time entry, transferring ownership on success (zeroing the
+ * caller's struct) and marking its start month dirty. Rejects duplicate
+ * IDs with GIZA_ERR_DUPLICATE. */
+giza_err_t giza_workspace_add_time_entry(giza_workspace_t *ws,
+                                         giza_time_entry_t *te,
+                                         giza_time_entry_t **out);
+
+/* Register a ledger month if new (disk_hash 0) and mark it dirty, so
+ * the next save rewrites time/<month>.tsv. */
+giza_err_t giza_workspace_time_touch_month(giza_workspace_t *ws,
+                                           const char *month);
 
 /* Transition a task's state. Sets completed_at to now_utc when moving to
  * done or cancelled (and clears completed_at when reopening). Updates

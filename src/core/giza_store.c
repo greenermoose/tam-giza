@@ -472,6 +472,133 @@ out:
     return err;
 }
 
+static giza_time_month_t *time_month_state(giza_workspace_t *ws,
+                                           const char *month) {
+    size_t i;
+
+    for (i = 0; i < ws->time_months_len; i++) {
+        if (strcmp(ws->time_months[i].month, month) == 0) {
+            return &ws->time_months[i];
+        }
+    }
+    return NULL;
+}
+
+static bool has_tsv_suffix(const char *name) {
+    size_t len;
+
+    if (name == NULL) {
+        return false;
+    }
+    len = strlen(name);
+    return len > 4 && strcmp(name + len - 4, ".tsv") == 0;
+}
+
+static giza_err_t load_time_dir(giza_workspace_t *ws,
+                                giza_parse_err_t *perr) {
+    char *dir = tam_path_join(ws->root_path, "time");
+    giza_str_list_t names = {0};
+    giza_err_t err;
+    size_t i;
+
+    if (dir == NULL) {
+        return GIZA_ERR_NOMEM;
+    }
+    err = list_dir_sorted(dir, &names);
+    if (err != GIZA_OK) {
+        free(dir);
+        return err;
+    }
+    for (i = 0; i < names.len; i++) {
+        const char *name = names.items[i];
+        char *full;
+        char *buf = NULL;
+        char month[8];
+        size_t len = 0;
+        uint64_t hash = 0;
+        giza_time_entry_t *entries = NULL;
+        size_t entries_len = 0;
+        size_t j;
+
+        if (is_stray_tmp_name(name)) {
+            err = record_stray(ws, "time", name);
+            if (err != GIZA_OK) {
+                goto out;
+            }
+            continue;
+        }
+        if (!has_tsv_suffix(name) || strlen(name) != 11) {
+            continue;
+        }
+        memcpy(month, name, 7);
+        month[7] = '\0';
+        if (!giza_valid_time_month(month)) {
+            continue;
+        }
+        full = tam_path_join(dir, name);
+        if (full == NULL) {
+            err = GIZA_ERR_NOMEM;
+            goto out;
+        }
+        err = read_file_and_stat(full, &buf, &len, &hash, NULL);
+        free(full);
+        if (err != GIZA_OK) {
+            goto out;
+        }
+        err = giza_parse_time_ledger(buf, len, &entries, &entries_len, perr);
+        free(buf);
+        if (err != GIZA_OK) {
+            goto out;
+        }
+        for (j = 0; j < entries_len; j++) {
+            char entry_month[8];
+
+            if (!giza_time_month_of(entries[j].start, entry_month) ||
+                strcmp(entry_month, month) != 0) {
+                if (perr != NULL) {
+                    perr->line = 0;
+                    snprintf(perr->message, sizeof perr->message,
+                             "time entry in wrong month file %s", name);
+                }
+                giza_time_entries_free(entries, entries_len);
+                err = GIZA_ERR_PARSE;
+                goto out;
+            }
+        }
+        err = giza_workspace_time_touch_month(ws, month);
+        if (err == GIZA_OK) {
+            giza_time_month_t *state = time_month_state(ws, month);
+
+            if (state != NULL) {
+                state->disk_hash = hash;
+                state->dirty = false;
+            }
+            for (j = 0; j < entries_len && err == GIZA_OK; j++) {
+                err = giza_workspace_add_time_entry(ws, &entries[j], NULL);
+                if (err != GIZA_OK) {
+                    for (; j < entries_len; j++) {
+                        giza_time_entry_free(&entries[j]);
+                    }
+                }
+            }
+            /* add_time_entry re-marked the month dirty; loading is clean. */
+            state = time_month_state(ws, month);
+            if (state != NULL) {
+                state->dirty = false;
+            }
+        }
+        free(entries);
+        if (err != GIZA_OK) {
+            goto out;
+        }
+    }
+
+out:
+    giza_str_list_free(&names);
+    free(dir);
+    return err;
+}
+
 static giza_err_t load_archive_dir(giza_workspace_t *ws,
                                    giza_parse_err_t *perr) {
     char *archive_dir = tam_path_join(ws->root_path, "archive");
@@ -622,6 +749,11 @@ giza_err_t giza_workspace_load(const char *root_path, giza_workspace_t *ws,
     }
 
     err = load_milestones_dir(ws, perr);
+    if (err != GIZA_OK) {
+        goto fail;
+    }
+
+    err = load_time_dir(ws, perr);
     if (err != GIZA_OK) {
         goto fail;
     }
@@ -988,6 +1120,152 @@ giza_err_t giza_save_milestone(giza_workspace_t *ws, giza_milestone_t *ms,
     return GIZA_OK;
 }
 
+static int cmp_time_entry(const void *a, const void *b) {
+    const giza_time_entry_t *ea = a;
+    const giza_time_entry_t *eb = b;
+    int by_start = strcmp(ea->start, eb->start);
+
+    if (by_start != 0) {
+        return by_start;
+    }
+    return strcmp(ea->id, eb->id);
+}
+
+giza_err_t giza_save_time_month(giza_workspace_t *ws, const char *month,
+                                bool force) {
+    char *time_dir = NULL;
+    char *fname = NULL;
+    char *path = NULL;
+    char *buf = NULL;
+    size_t len = 0;
+    giza_time_entry_t *month_entries = NULL;
+    size_t month_len = 0;
+    size_t i;
+    giza_time_month_t *state;
+    giza_err_t err;
+    int n;
+
+    if (ws == NULL || ws->root_path == NULL ||
+        !giza_valid_time_month(month)) {
+        return GIZA_ERR_INVALID;
+    }
+    state = time_month_state(ws, month);
+    if (state == NULL) {
+        err = giza_workspace_time_touch_month(ws, month);
+        if (err != GIZA_OK) {
+            return err;
+        }
+        state = time_month_state(ws, month);
+    }
+    if (state == NULL) {
+        return GIZA_ERR_INVALID;
+    }
+
+    for (i = 0; i < ws->time_entries_len; i++) {
+        char entry_month[8];
+
+        if (giza_time_month_of(ws->time_entries[i].start, entry_month) &&
+            strcmp(entry_month, month) == 0) {
+            month_len++;
+        }
+    }
+    if (month_len > 0) {
+        size_t pos = 0;
+
+        month_entries = malloc(month_len * sizeof *month_entries);
+        if (month_entries == NULL) {
+            return GIZA_ERR_NOMEM;
+        }
+        for (i = 0; i < ws->time_entries_len; i++) {
+            char entry_month[8];
+
+            if (giza_time_month_of(ws->time_entries[i].start, entry_month) &&
+                strcmp(entry_month, month) == 0) {
+                month_entries[pos++] = ws->time_entries[i];
+            }
+        }
+        if (month_len > 1) {
+            qsort(month_entries, month_len, sizeof *month_entries,
+                  cmp_time_entry);
+        }
+    }
+
+    time_dir = tam_path_join(ws->root_path, "time");
+    if (time_dir == NULL) {
+        free(month_entries);
+        return GIZA_ERR_NOMEM;
+    }
+    if (!tam_fs_mkdir_p(time_dir, 0755)) {
+        free(time_dir);
+        free(month_entries);
+        return GIZA_ERR_IO;
+    }
+    n = snprintf(NULL, 0, "%s.tsv", month);
+    fname = malloc((size_t)n + 1);
+    if (fname == NULL) {
+        free(time_dir);
+        free(month_entries);
+        return GIZA_ERR_NOMEM;
+    }
+    snprintf(fname, (size_t)n + 1, "%s.tsv", month);
+    path = tam_path_join(time_dir, fname);
+    free(fname);
+    free(time_dir);
+    if (path == NULL) {
+        free(month_entries);
+        return GIZA_ERR_NOMEM;
+    }
+
+    if (!force) {
+        err = check_disk_conflict(path, state->disk_hash);
+        if (err != GIZA_OK) {
+            free(path);
+            free(month_entries);
+            return err;
+        }
+    }
+    err = giza_format_time_ledger(month_entries, month_len, &buf, &len);
+    free(month_entries);
+    if (err != GIZA_OK) {
+        free(path);
+        return err;
+    }
+    err = atomic_write_file(path, buf, len, &state->disk_hash, NULL);
+    free(buf);
+    free(path);
+    if (err != GIZA_OK) {
+        return err;
+    }
+    /* The months array may have grown during touch above; state was
+     * re-found after that, and nothing grows it during the write. */
+    state->dirty = false;
+    return GIZA_OK;
+}
+
+giza_err_t giza_save_time_entries(giza_workspace_t *ws) {
+    giza_err_t first_err = GIZA_OK;
+    size_t i;
+
+    if (ws == NULL) {
+        return GIZA_ERR_INVALID;
+    }
+    for (i = 0; i < ws->time_months_len; i++) {
+        if (ws->time_months[i].dirty) {
+            char month_copy[8];
+            giza_err_t err;
+
+            /* Copy: saving touches nothing, but stay safe against a
+             * state pointer into the array. */
+            memcpy(month_copy, ws->time_months[i].month, 8);
+            err = giza_save_time_month(ws, month_copy, false);
+            if (err != GIZA_OK && first_err == GIZA_OK) {
+                first_err = err;
+            }
+        }
+    }
+    return first_err;
+}
+
 giza_err_t giza_workspace_save(giza_workspace_t *ws) {
     giza_err_t first_err = GIZA_OK;
     size_t i;
@@ -1027,6 +1305,13 @@ giza_err_t giza_workspace_save(giza_workspace_t *ws) {
             if (err != GIZA_OK && first_err == GIZA_OK) {
                 first_err = err;
             }
+        }
+    }
+    {
+        giza_err_t err = giza_save_time_entries(ws);
+
+        if (err != GIZA_OK && first_err == GIZA_OK) {
+            first_err = err;
         }
     }
     ws->dirty = (first_err != GIZA_OK);

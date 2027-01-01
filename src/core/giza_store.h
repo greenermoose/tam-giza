@@ -47,6 +47,14 @@ giza_err_t giza_save_task(giza_workspace_t *ws, giza_task_t *task, bool force);
 giza_err_t giza_save_milestone(giza_workspace_t *ws, giza_milestone_t *ms,
                                bool force);
 
+/* Save one monthly time ledger (time/<month>.tsv) from the entries whose
+ * start falls in month, atomically and with the usual conflict check
+ * against the hash recorded at load. giza_save_time_entries saves every
+ * dirty month. Older builds ignore the time/ directory entirely. */
+giza_err_t giza_save_time_month(giza_workspace_t *ws, const char *month,
+                                bool force);
+giza_err_t giza_save_time_entries(giza_workspace_t *ws);
+
 /* Save giza.conf (if dirty) and every dirty project, task, and milestone
  * in ws without forcing over conflicts. Returns GIZA_OK if all succeeded,
  * or the first error encountered. */

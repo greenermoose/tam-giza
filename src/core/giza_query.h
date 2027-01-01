@@ -219,6 +219,69 @@ giza_err_t giza_query_milestones(const giza_workspace_t *ws,
                                  giza_milestone_list_t *out);
 void giza_milestone_list_free(giza_milestone_list_t *list);
 
+/* Time tracking (0.3.1; arch/data-model.md "Time entries").
+ *
+ * giza_time_start / giza_time_add create an entry (running when end is
+ * empty); at most one entry may run at a time (GIZA_ERR_INVALID while
+ * one runs). task_id/project_id may be NULL or "" for none, and must
+ * name existing records otherwise (GIZA_ERR_NOT_FOUND). New entries
+ * are added to ws unsaved (caller saves the month). Entry pointers
+ * expire on array growth. */
+
+giza_err_t giza_workspace_next_time_id(const giza_workspace_t *ws,
+                                       const char *date_ymd, char buf[32]);
+
+giza_time_entry_t *giza_time_running(giza_workspace_t *ws);
+const giza_time_entry_t *giza_time_running_const(const giza_workspace_t *ws);
+
+giza_err_t giza_time_start(giza_workspace_t *ws, const char *task_id,
+                           const char *project_id, const char *now_utc,
+                           bool billable, const char *note,
+                           giza_time_entry_t **out);
+giza_err_t giza_time_add(giza_workspace_t *ws, const char *task_id,
+                         const char *project_id, const char *start,
+                         const char *end, bool billable, const char *note,
+                         giza_time_entry_t **out);
+giza_err_t giza_time_stop(giza_workspace_t *ws, const char *entry_id,
+                          const char *now_utc, giza_time_entry_t **out);
+
+/* Correction fields: NULL keeps the current value; "" for task_id or
+ * project_id clears it; billable -1 keeps, otherwise 0/1 sets. A
+ * correction bumps revision and never clears exported_at. */
+typedef struct giza_time_correction {
+    const char *start;
+    const char *end;
+    const char *task_id;
+    const char *project_id;
+    int         billable;
+    const char *note;
+} giza_time_correction_t;
+
+giza_err_t giza_time_correct(giza_workspace_t *ws, const char *entry_id,
+                             const giza_time_correction_t *corr);
+
+/* Seconds from start to end (to now_utc while running); -1 when the
+ * timestamps are invalid or end precedes start. */
+int64_t giza_time_entry_seconds(const giza_time_entry_t *te,
+                                const char *now_utc);
+void giza_time_format_duration(int64_t seconds, char *buf, size_t cap);
+
+/* Bookkeeping export (contract version 1). Selection holds borrowed
+ * pointers to stopped entries whose start date is in [from, to]
+ * (either bound may be NULL), sorted by (start, id). Builders render
+ * the selection with receipt_ts as exported_at; they do not mutate
+ * entries (the caller stamps exported_at and saves). */
+giza_err_t giza_time_export_select(const giza_workspace_t *ws,
+                                   const char *from_ymd,
+                                   const char *to_ymd,
+                                   const giza_time_entry_t ***out,
+                                   size_t *out_len);
+void giza_time_export_selection_free(const giza_time_entry_t **sel);
+giza_err_t giza_time_export_csv(const giza_time_entry_t **sel, size_t len,
+                                const char *receipt_ts, char **out);
+giza_err_t giza_time_export_json(const giza_time_entry_t **sel, size_t len,
+                                 const char *receipt_ts, char **out);
+
 /* Workspace integrity check. */
 giza_err_t giza_workspace_check(const giza_workspace_t *ws, const char *today,
                                 giza_check_report_t *out);

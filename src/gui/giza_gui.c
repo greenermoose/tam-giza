@@ -848,6 +848,90 @@ static void open_selected(giza_gui_app_t *app)
     update_chrome(app);
 }
 
+static void do_time_start(giza_gui_app_t *app)
+{
+    giza_task_t *task = selected_task(app);
+    const giza_time_entry_t *running;
+    giza_time_entry_t *entry = NULL;
+    giza_project_t *project;
+    char now[21];
+    char msg[256];
+    giza_err_t err;
+
+    if (task == NULL) {
+        set_message(app, "no task selected");
+        update_chrome(app);
+        return;
+    }
+    running = giza_time_running_const(&app->ws);
+    if (running != NULL) {
+        set_message(app, "timer already running: %s (stop it first)",
+                    running->id);
+        update_chrome(app);
+        return;
+    }
+    if (giza_now_utc(now) != GIZA_OK) {
+        set_message(app, "cannot read current time");
+        update_chrome(app);
+        return;
+    }
+    project = giza_ui_task_project(&app->ws, task);
+    err = giza_time_start(&app->ws, task->id,
+                          project != NULL ? project->id : NULL, now,
+                          task->billable, NULL, &entry);
+    if (err != GIZA_OK || entry == NULL) {
+        set_message(app, "cannot start timer: %s", giza_err_str(err));
+        update_chrome(app);
+        return;
+    }
+    snprintf(msg, sizeof(msg), "%s started %s", entry->id, entry->start);
+    err = giza_save_time_entries(&app->ws);
+    if (err != GIZA_OK) {
+        set_message(app, "save failed: %s", giza_err_str(err));
+        update_chrome(app);
+        return;
+    }
+    after_saved(app, msg, project);
+}
+
+static void do_time_stop(giza_gui_app_t *app)
+{
+    const giza_time_entry_t *running = giza_time_running_const(&app->ws);
+    giza_time_entry_t *entry = NULL;
+    char now[21];
+    char msg[256];
+    char dur[32];
+    giza_err_t err;
+
+    if (running == NULL) {
+        set_message(app, "no timer running");
+        update_chrome(app);
+        return;
+    }
+    if (giza_now_utc(now) != GIZA_OK) {
+        set_message(app, "cannot read current time");
+        update_chrome(app);
+        return;
+    }
+    err = giza_time_stop(&app->ws, NULL, now, &entry);
+    if (err != GIZA_OK || entry == NULL) {
+        set_message(app, "cannot stop timer: %s", giza_err_str(err));
+        update_chrome(app);
+        return;
+    }
+    giza_time_format_duration(giza_time_entry_seconds(entry, NULL), dur,
+                              sizeof(dur));
+    snprintf(msg, sizeof(msg), "%s stopped %s (%s)", entry->id, entry->end,
+             dur);
+    err = giza_save_time_entries(&app->ws);
+    if (err != GIZA_OK) {
+        set_message(app, "save failed: %s", giza_err_str(err));
+        update_chrome(app);
+        return;
+    }
+    after_saved(app, msg, NULL);
+}
+
 static void do_done(giza_gui_app_t *app)
 {
     giza_task_t *task = selected_task(app);
@@ -1515,6 +1599,10 @@ void giza_gui_app_action(giza_gui_app_t *app, const char *id)
         open_edit_modal(app);
     } else if (strcmp(id, "done") == 0) {
         do_done(app);
+    } else if (strcmp(id, "time-start") == 0) {
+        do_time_start(app);
+    } else if (strcmp(id, "time-stop") == 0) {
+        do_time_stop(app);
     } else if (strcmp(id, "cancel-task") == 0) {
         giza_task_t *task = selected_task(app);
         char errbuf[256];

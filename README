@@ -14,7 +14,11 @@ non-interactive CLI, the `--tui` text mode on libtam-tui, the
 recurrence (PH04): tasks carry a `repeat:` rule (`fixed 1mo`,
 `after-done 7d`) and completing one spawns its successor, while
 milestone progress separates explicit completions from scope
-growth and shows baseline-vs-forecast slip:
+growth and shows baseline-vs-forecast slip. Version 0.3.1 adds the
+correctable time ledger (`time/<YYYY-MM>.tsv`): one running timer,
+manual intervals, corrections that bump `revision`, and a dated
+CSV/JSON bookkeeping export whose receipts let corrected entries
+reconcile without duplicate billing:
 
   tam-giza init                 create a workspace
   tam-giza add <title>          capture a task
@@ -26,6 +30,9 @@ growth and shows baseline-vs-forecast slip:
   tam-giza done <id> [--cancel] complete or cancel a task
   tam-giza milestone add|list|show|edit
                                 manage milestones
+  tam-giza time start|stop|add|correct|list|export
+                                correctable time ledger and bookkeeping
+                                export (0.3.1)
   tam-giza check [--clean-tmp]  workspace integrity check
 
 Global options: -w/--workspace <dir>, --today <YYYY-MM-DD>, -h/--help,

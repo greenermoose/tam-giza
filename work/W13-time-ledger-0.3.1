@@ -1,0 +1,68 @@
+W13 TIME LEDGER AND BOOKKEEPING EXPORT (0.3.1)
+
+Date: 2027-01-01
+AI harness: Muse Code
+AI model: muse-ember-1.1
+Commits: this commit (records included)
+Continues: W12
+
+GUIDANCE
+
+  Fred: plan for the next work slice, then "go" for step 0
+  (reinstall the B1/B2 fix build for his check), then:
+  "I accept 0.3.0" — which unblocks 0.3.1 per WHATNOW.
+
+DONE
+
+  - 0.3.0 marked accepted by Fred (2027-01-01) in ROADMAP and
+    P04; the B1/B2 fix build was reinstalled and its reproducer
+    verified before acceptance.
+  - Contract pinned first in arch/data-model.md and
+    arch/file-format.md: export contract version 1 (id, task_id,
+    project_id, start, end, billable, duration_seconds, revision,
+    exported_at, note), stopped entries only, one running timer
+    per workspace, corrections bump revision and keep the last
+    receipt, and the entry's ledger month is its start month.
+    No bookkeeping program exists yet to coordinate column
+    names with, so the contract is defined here and versioned.
+  - Core: GizaTimeEntry wiring (find/add/month registration in
+    giza_model.c), TSV ledger parse/format with note escapes in
+    giza_format.c, monthly load/save in giza_store.c with the
+    same atomic writes and conflict hashes as tasks (a wrong-
+    month entry fails the load; older builds ignore time/).
+    Timer start/stop/manual add, correction, duration, and
+    CSV/JSON export selection/builders in giza_query.c.
+  - Surfaces: CLI `time start|stop|add|correct|list|export`
+    (with --at for backfill and deterministic receipts), `show`
+    for a time entry, and shared presenter detail lines listing
+    a task's entries with its recorded total. --tui and --gui
+    gain t / Shift+T timer start/stop on the selected task;
+    correction and export are CLI operations. --binds identical
+    between the modes; keys/keybindings.md updated.
+  - VERSION 0.3.1, installed to ~/.local/bin. Verified:
+    make test and make sanitize (headless Wayland outside the
+    sandbox, 0 idle wakeups), idol-check, check-lua55 and
+    check-keys all pass. New coverage: test_core ledger
+    round-trip/validation and store save/load/conflict/
+    wrong-month cases, test_query timer refusal, correction,
+    export shape and month moves, and a full test_cli scenario
+    (add, timer, refused second start, export, correct,
+    re-export without duplicates, bounded and running-excluded
+    exports).
+
+FAILED
+
+  - Nothing outstanding. (Two compile-time format-string and
+    comment slips in cli.c were caught by -Werror before any
+    test run.)
+
+HANDOFF
+
+  0.3.1 is on dev awaiting Fred's trial: record time by timer
+  (t / Shift+T or CLI start/stop) and by hand (time add), fix a
+  missed stop with time correct, then export CSV or JSON and
+  re-export after a correction. On acceptance, mark 0.3.1 and
+  start 0.3.2 (client reports and interchange) per P04.
+  Correction and export have no TUI/GUI surface yet; a month
+  save conflict in those modes reports the error without the
+  task conflict-copy flow.

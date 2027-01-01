@@ -784,6 +784,156 @@ static void test_milestone_store_save_and_load(void) {
     remove_dir_recursive(dir);
 }
 
+static void test_time_ledger_roundtrip_and_validation(void) {
+    const char *raw =
+        "id\ttask_id\tproject_id\tstart\tend\tbillable\trevision\t"
+        "exported_at\tnote\n"
+        "e-20270115-0001\tt-20270115-0001\tp-20260101-001\t"
+        "2027-01-15T09:00:00Z\t2027-01-15T10:30:00Z\ttrue\t2\t"
+        "2027-01-15T12:00:00Z\tline1\\ttabbed \\\\ path\\nnext line\n"
+        "e-20270115-0002\t\t\t2027-01-15T11:00:00Z\t\tfalse\t1\t\t\n";
+    giza_parse_err_t perr;
+    giza_time_entry_t *entries = NULL;
+    size_t entries_len = 0;
+    char *formatted = NULL;
+    size_t formatted_len = 0;
+    giza_time_entry_t *again = NULL;
+    size_t again_len = 0;
+
+    memset(&perr, 0, sizeof perr);
+    CHECK(giza_parse_time_ledger(raw, strlen(raw), &entries, &entries_len,
+                                 &perr) == GIZA_OK);
+    CHECK(entries_len == 2);
+    CHECK_EQ_STR(entries[0].id, "e-20270115-0001");
+    CHECK_EQ_STR(entries[0].task_id, "t-20270115-0001");
+    CHECK_EQ_STR(entries[0].project_id, "p-20260101-001");
+    CHECK_EQ_STR(entries[0].note, "line1\ttabbed \\ path\nnext line");
+    CHECK(entries[0].billable);
+    CHECK(entries[0].revision == 2);
+    CHECK_EQ_STR(entries[0].exported_at, "2027-01-15T12:00:00Z");
+    CHECK(entries[1].task_id == NULL);
+    CHECK(entries[1].end == NULL);
+    CHECK(!entries[1].billable);
+
+    CHECK(giza_format_time_ledger(entries, entries_len, &formatted,
+                                  &formatted_len) == GIZA_OK);
+    CHECK(giza_parse_time_ledger(formatted, formatted_len, &again,
+                                 &again_len, &perr) == GIZA_OK);
+    CHECK(again_len == 2);
+    CHECK_EQ_STR(again[0].note, "line1\ttabbed \\ path\nnext line");
+    CHECK_EQ_STR(again[0].end, "2027-01-15T10:30:00Z");
+    free(formatted);
+    giza_time_entries_free(entries, entries_len);
+    giza_time_entries_free(again, again_len);
+
+    /* Bad header, wrong field count, end before start, revision 0,
+     * and an unknown note escape all fail. */
+    const char *bad_header =
+        "id\ttask\tproject\tstart\tend\tbillable\trevision\texported\tnote\n";
+    const char *short_line =
+        "id\ttask_id\tproject_id\tstart\tend\tbillable\trevision\t"
+        "exported_at\tnote\n"
+        "e-1\tt-1\t\t2027-01-15T09:00:00Z\t2027-01-15T10:00:00Z\ttrue\t1\n";
+    const char *end_before_start =
+        "id\ttask_id\tproject_id\tstart\tend\tbillable\trevision\t"
+        "exported_at\tnote\n"
+        "e-1\t\t\t2027-01-15T10:00:00Z\t2027-01-15T09:00:00Z\ttrue\t1\t\t\n";
+    const char *zero_revision =
+        "id\ttask_id\tproject_id\tstart\tend\tbillable\trevision\t"
+        "exported_at\tnote\n"
+        "e-1\t\t\t2027-01-15T09:00:00Z\t2027-01-15T10:00:00Z\ttrue\t0\t\t\n";
+    const char *bad_escape =
+        "id\ttask_id\tproject_id\tstart\tend\tbillable\trevision\t"
+        "exported_at\tnote\n"
+        "e-1\t\t\t2027-01-15T09:00:00Z\t2027-01-15T10:00:00Z\ttrue\t1\t\t"
+        "bad\\xescape\n";
+
+    CHECK(giza_parse_time_ledger(bad_header, strlen(bad_header), &entries,
+                                 &entries_len, &perr) == GIZA_ERR_PARSE);
+    CHECK(entries == NULL);
+    CHECK(giza_parse_time_ledger(short_line, strlen(short_line), &entries,
+                                 &entries_len, &perr) == GIZA_ERR_PARSE);
+    CHECK(giza_parse_time_ledger(end_before_start,
+                                 strlen(end_before_start), &entries,
+                                 &entries_len, &perr) == GIZA_ERR_PARSE);
+    CHECK(giza_parse_time_ledger(zero_revision, strlen(zero_revision),
+                                 &entries, &entries_len,
+                                 &perr) == GIZA_ERR_PARSE);
+    CHECK(giza_parse_time_ledger(bad_escape, strlen(bad_escape), &entries,
+                                 &entries_len, &perr) == GIZA_ERR_PARSE);
+}
+
+static void test_time_store_save_load_and_conflict(void) {
+    char dir[64];
+    char ledger_path[128];
+    giza_workspace_t ws;
+    giza_workspace_t loaded;
+    giza_time_entry_t te;
+    giza_time_entry_t *added = NULL;
+    char *content = NULL;
+    size_t content_len = 0;
+
+    CHECK(make_temp_dir(dir));
+    CHECK(giza_workspace_create(dir, &ws) == GIZA_OK);
+
+    giza_time_entry_init(&te);
+    CHECK(giza_set_str(&te.id, "e-20270115-0001") == GIZA_OK);
+    CHECK(giza_set_str(&te.task_id, "t-20270115-0001") == GIZA_OK);
+    CHECK(giza_set_str(&te.start, "2027-01-15T09:00:00Z") == GIZA_OK);
+    CHECK(giza_set_str(&te.end, "2027-01-15T10:30:00Z") == GIZA_OK);
+    CHECK(giza_set_str(&te.note, "Drafting") == GIZA_OK);
+    te.billable = true;
+    CHECK(giza_workspace_add_time_entry(&ws, &te, &added) == GIZA_OK);
+    CHECK(added != NULL);
+    giza_time_entry_free(&te);
+    CHECK(giza_save_time_entries(&ws) == GIZA_OK);
+    giza_workspace_free(&ws);
+
+    snprintf(ledger_path, sizeof ledger_path, "%s/time/2027-01.tsv", dir);
+    content = tam_fs_read(ledger_path, 65536, &content_len);
+    CHECK(content != NULL);
+    CHECK(strstr(content, "e-20270115-0001") != NULL);
+    free(content);
+
+    giza_workspace_init(&loaded);
+    CHECK(giza_workspace_load(dir, &loaded, NULL) == GIZA_OK);
+    CHECK(loaded.time_entries_len == 1);
+    {
+        const giza_time_entry_t *found =
+            giza_workspace_find_time_entry_const(&loaded,
+                                                 "e-20270115-0001");
+        CHECK(found != NULL);
+        if (found != NULL) {
+            CHECK_EQ_STR(found->note, "Drafting");
+            CHECK(found->billable);
+            CHECK(found->revision == 1);
+        }
+    }
+
+    /* An external edit makes the next save of that month a conflict. */
+    CHECK(write_raw_file(ledger_path,
+                         "id\ttask_id\tproject_id\tstart\tend\tbillable\t"
+                         "revision\texported_at\tnote\n"
+                         "e-20270115-0001\tt-20270115-0001\t\t"
+                         "2027-01-15T09:00:00Z\t2027-01-15T10:30:00Z\t"
+                         "true\t1\t\texternally changed\n"));
+    CHECK(giza_workspace_time_touch_month(&loaded, "2027-01") == GIZA_OK);
+    CHECK(giza_save_time_month(&loaded, "2027-01", false) ==
+          GIZA_ERR_CONFLICT);
+    giza_workspace_free(&loaded);
+
+    /* An entry filed under the wrong month fails the load. */
+    snprintf(ledger_path, sizeof ledger_path, "%s/time/2027-02.tsv", dir);
+    CHECK(write_raw_file(ledger_path,
+                         "id\ttask_id\tproject_id\tstart\tend\tbillable\t"
+                         "revision\texported_at\tnote\n"
+                         "e-20270115-0002\t\t\t2027-01-15T11:00:00Z\t"
+                         "2027-01-15T12:00:00Z\tfalse\t1\t\t\n"));
+    giza_workspace_init(&loaded);
+    CHECK(giza_workspace_load(dir, &loaded, NULL) == GIZA_ERR_PARSE);
+    remove_dir_recursive(dir);
+}
+
 int main(void) {
     test_date_and_id_validation();
     test_task_roundtrip_and_unknown_fields();
@@ -796,11 +946,13 @@ int main(void) {
     test_repeat_rule_parsing();
     test_milestone_roundtrip_and_validation();
     test_milestone_store_save_and_load();
+    test_time_ledger_roundtrip_and_validation();
+    test_time_store_save_load_and_conflict();
 
     if (g_failures > 0) {
         fprintf(stderr, "test_core: %d failure(s)\n", g_failures);
         return 1;
     }
-    printf("test_core: all 11 test groups passed\n");
+    printf("test_core: all 13 test groups passed\n");
     return 0;
 }

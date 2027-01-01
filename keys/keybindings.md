@@ -35,6 +35,8 @@ Search.
 | `r` | Edit the one-line resume note |
 | `Shift+B` | Edit the body in `$EDITOR` (`--tui`) or modal editor (`--gui`) |
 | `Shift+R` | Reload the workspace from disk, discarding unsaved edits |
+| `t` | Start the timer on the selected task (one timer at a time) |
+| `Shift+T` | Stop the running timer |
 
 In the clarify prompts, Enter keeps the seeded value, a blank
 answer clears an optional field (project, dates, waiting on,

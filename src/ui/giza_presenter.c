@@ -28,6 +28,8 @@ static const tam_tui_action_t own_actions[] = {
     {"resume-note", "Resume note", {"r"}, TAM_TUI_MENU},
     {"edit-body", "Edit body in $EDITOR", {"B"}, TAM_TUI_MENU},
     {"reload", "Reload workspace", {"R"}, TAM_TUI_MENU},
+    {"time-start", "Start timer on task", {"t"}, TAM_TUI_HINT | TAM_TUI_MENU},
+    {"time-stop", "Stop timer", {"T"}, TAM_TUI_MENU},
 };
 
 static char *xstrdup(const char *s)
@@ -268,6 +270,44 @@ void giza_ui_detail_build(const giza_workspace_t *ws,
         detail_pushf(out, GIZA_UI_ROLE_DIM, "Visibility: %s%s",
                      giza_visibility_to_str(task->visibility),
                      task->billable ? "  Billable: yes" : "");
+
+    {
+        size_t entry_count = 0;
+        size_t stopped_count = 0;
+        int64_t total_seconds = 0;
+        size_t i;
+
+        for (i = 0; i < ws->time_entries_len; i++) {
+            const giza_time_entry_t *te = &ws->time_entries[i];
+            char dur[32];
+            int64_t secs;
+
+            if (te->task_id == NULL || strcmp(te->task_id, task->id) != 0) {
+                continue;
+            }
+            entry_count++;
+            secs = giza_time_entry_seconds(te, NULL);
+            if (secs >= 0) {
+                stopped_count++;
+                total_seconds += secs;
+                giza_time_format_duration(secs, dur, sizeof(dur));
+                detail_pushf(out, GIZA_UI_ROLE_NORMAL,
+                             "Time: %s %s..%s (%s) rev%d", te->id, te->start,
+                             te->end, dur, te->revision);
+            } else {
+                detail_pushf(out, GIZA_UI_ROLE_ACCENT,
+                             "Time: %s %s..running rev%d", te->id, te->start,
+                             te->revision);
+            }
+        }
+        if (entry_count > 0) {
+            char dur[32];
+
+            giza_time_format_duration(total_seconds, dur, sizeof(dur));
+            detail_pushf(out, GIZA_UI_ROLE_DIM, "Time total: %s (%zu entries)",
+                         dur, stopped_count);
+        }
+    }
 
     detail_push(out, "", GIZA_UI_ROLE_NORMAL);
     if (task->body == NULL || task->body_len == 0) {

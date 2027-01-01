@@ -1082,6 +1082,158 @@ static void test_milestone_progress_and_check(void) {
     giza_workspace_free(&ws);
 }
 
+static void test_time_tracking_and_export(void) {
+    giza_workspace_t ws;
+    giza_time_entry_t *entry = NULL;
+    giza_time_correction_t corr;
+    const giza_time_entry_t **sel = NULL;
+    size_t sel_len = 0;
+    char *csv = NULL;
+    char *json = NULL;
+    char dur[32];
+
+    giza_workspace_init(&ws);
+    CHECK(add_spec(&ws, &(task_spec_t){
+                            .id = "t-20270115-0001",
+                            .title = "Widget job",
+                            .state = GIZA_TASK_NEXT,
+                        }) != NULL);
+    CHECK(add_project(&ws, "p-20270101-001", "acme", "Acme", -1) != NULL);
+
+    /* Start, refuse a second timer, stop. */
+    CHECK(giza_time_start(&ws, "t-20270115-0001", "p-20270101-001",
+                          "2027-01-15T09:00:00Z", true, "setup",
+                          &entry) == GIZA_OK);
+    CHECK(entry != NULL);
+    CHECK_EQ_STR(entry->id, "e-20270115-0001");
+    CHECK(entry->revision == 1);
+    CHECK(giza_time_running_const(&ws) == entry);
+    CHECK(giza_time_start(&ws, NULL, NULL, "2027-01-15T09:30:00Z", false,
+                          NULL, &entry) == GIZA_ERR_INVALID);
+    CHECK(giza_time_start(&ws, "t-missing", NULL, "2027-01-15T09:30:00Z",
+                          false, NULL, &entry) == GIZA_ERR_NOT_FOUND ||
+          entry == NULL);
+    CHECK(giza_time_stop(&ws, NULL, "2027-01-15T10:30:00Z", &entry) ==
+          GIZA_OK);
+    CHECK(giza_time_entry_seconds(entry, NULL) == 5400);
+    giza_time_format_duration(5400, dur, sizeof dur);
+    CHECK_EQ_STR(dur, "1h30min");
+    CHECK(giza_time_stop(&ws, "e-20270115-0001", "2027-01-15T11:00:00Z",
+                         &entry) == GIZA_ERR_INVALID);
+
+    /* Manual entry with identical start/end is a valid zero block. */
+    CHECK(giza_time_add(&ws, NULL, NULL, "2027-01-15T09:00:00Z",
+                        "2027-01-15T09:00:00Z", false, NULL, &entry) ==
+          GIZA_OK);
+    CHECK_EQ_STR(entry->id, "e-20270115-0002");
+    CHECK(giza_time_entry_seconds(entry, NULL) == 0);
+
+    /* Correction bumps revision; end before start is refused whole. */
+    memset(&corr, 0, sizeof corr);
+    corr.billable = -1;
+    corr.end = "2027-01-15T08:00:00Z";
+    CHECK(giza_time_correct(&ws, "e-20270115-0001", &corr) ==
+          GIZA_ERR_INVALID);
+    {
+        const giza_time_entry_t *found =
+            giza_workspace_find_time_entry_const(&ws, "e-20270115-0001");
+        CHECK(found != NULL && found->revision == 1);
+    }
+    corr.end = "2027-01-15T11:00:00Z";
+    corr.billable = 0;
+    corr.note = "setup, revised";
+    CHECK(giza_time_correct(&ws, "e-20270115-0001", &corr) == GIZA_OK);
+    {
+        const giza_time_entry_t *found =
+            giza_workspace_find_time_entry_const(&ws, "e-20270115-0001");
+        CHECK(found != NULL);
+        CHECK(found->revision == 2);
+        CHECK(!found->billable);
+        CHECK(giza_time_entry_seconds(found, NULL) == 7200);
+    }
+
+    /* Export selection excludes running entries and honors dates. */
+    CHECK(giza_time_start(&ws, NULL, NULL, "2027-01-16T09:00:00Z", false,
+                          NULL, &entry) == GIZA_OK);
+    CHECK(giza_time_export_select(&ws, NULL, NULL, &sel, &sel_len) ==
+          GIZA_OK);
+    CHECK(sel_len == 2);
+    giza_time_export_selection_free(sel);
+    sel = NULL;
+    CHECK(giza_time_export_select(&ws, "2027-01-16", NULL, &sel, &sel_len) ==
+          GIZA_OK);
+    CHECK(sel_len == 0);
+    giza_time_export_selection_free(sel);
+    sel = NULL;
+    CHECK(giza_time_stop(&ws, NULL, "2027-01-16T09:15:00Z", &entry) ==
+          GIZA_OK);
+
+    /* CSV and JSON carry the contract columns and receipt. */
+    CHECK(giza_time_export_select(&ws, NULL, NULL, &sel, &sel_len) ==
+          GIZA_OK);
+    CHECK(giza_time_export_csv(sel, sel_len, "2027-01-17T12:00:00Z",
+                               &csv) == GIZA_OK);
+    CHECK(strstr(csv,
+                 "id,task_id,project_id,start,end,billable,"
+                 "duration_seconds,revision,exported_at,note\n") != NULL);
+    CHECK(strstr(csv, "2027-01-15T11:00:00Z,false,7200,2,"
+                      "2027-01-17T12:00:00Z,\"setup, revised\"") != NULL);
+    CHECK(giza_time_export_json(sel, sel_len, "2027-01-17T12:00:00Z",
+                                &json) == GIZA_OK);
+    CHECK(strstr(json, "\"contract\": 1") != NULL);
+    CHECK(strstr(json, "\"duration_seconds\": 7200") != NULL);
+    CHECK(strstr(json, "\"revision\": 2") != NULL);
+    free(csv);
+    free(json);
+    csv = NULL;
+    json = NULL;
+
+    /* A correction that moves the start across a month registers the
+     * new month dirty and re-exports at a higher revision. */
+    memset(&corr, 0, sizeof corr);
+    corr.billable = -1;
+    corr.start = "2027-02-01T09:00:00Z";
+    corr.end = "2027-02-01T10:00:00Z";
+    CHECK(giza_time_correct(&ws, "e-20270115-0001", &corr) == GIZA_OK);
+    {
+        const giza_time_entry_t *found =
+            giza_workspace_find_time_entry_const(&ws, "e-20270115-0001");
+        bool saw_feb = false;
+        size_t i;
+
+        CHECK(found != NULL && found->revision == 3);
+        for (i = 0; i < ws.time_months_len; i++) {
+            if (strcmp(ws.time_months[i].month, "2027-02") == 0 &&
+                ws.time_months[i].dirty) {
+                saw_feb = true;
+            }
+        }
+        CHECK(saw_feb);
+    }
+    giza_time_export_selection_free(sel);
+    sel = NULL;
+    CHECK(giza_time_export_select(&ws, "2027-02-01", "2027-02-28", &sel,
+                                  &sel_len) == GIZA_OK);
+    CHECK(sel_len == 1);
+    CHECK(giza_time_export_csv(sel, sel_len, "2027-02-02T12:00:00Z",
+                               &csv) == GIZA_OK);
+    CHECK(strstr(csv, "e-20270115-0001,t-20270115-0001,p-20270101-001,"
+                      "2027-02-01T09:00:00Z,2027-02-01T10:00:00Z,false,"
+                      "3600,3,") != NULL);
+    free(csv);
+    giza_time_export_selection_free(sel);
+
+    /* Duration formatting edges. */
+    giza_time_format_duration(45, dur, sizeof dur);
+    CHECK_EQ_STR(dur, "45s");
+    giza_time_format_duration(720, dur, sizeof dur);
+    CHECK_EQ_STR(dur, "12min");
+    giza_time_format_duration(-5, dur, sizeof dur);
+    CHECK_EQ_STR(dur, "0s");
+
+    giza_workspace_free(&ws);
+}
+
 int main(void) {
     test_open_and_next_id();
     test_waiting_reasons();
@@ -1096,6 +1248,7 @@ int main(void) {
     test_recurrence_spawn();
     test_recurrence_heal_and_reuse();
     test_milestone_progress_and_check();
+    test_time_tracking_and_export();
 
     if (g_failures > 0) {
         fprintf(stderr, "%d query test failure(s)\n", g_failures);
