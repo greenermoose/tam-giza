@@ -48,7 +48,7 @@ $(error tam-giza needs libtam $(LIBTAM_MIN) or later; install it, or add its pkg
 endif
 LIBTAM_CFLAGS := $(shell $(PKG_CONFIG) --cflags libtam)
 LIBTAM_LIBS := $(shell $(PKG_CONFIG) --libs libtam)
-LIBTAM_TUI_MIN = 0.63.0
+LIBTAM_TUI_MIN = 0.64.0
 LIBTAM_TUI_OK := $(shell $(PKG_CONFIG) --atleast-version=$(LIBTAM_TUI_MIN) libtam-tui 2>/dev/null && echo yes)
 ifeq ($(LIBTAM_TUI_OK),)
 $(error tam-giza needs libtam-tui $(LIBTAM_TUI_MIN) or later; install it, or add its pkg-config directory to PKG_CONFIG_PATH)
@@ -58,7 +58,7 @@ LIBTAM_TUI_LIBS := $(shell $(PKG_CONFIG) --libs libtam-tui 2>/dev/null)
 # Relink when an installed static library changes.
 LIBTAM_ARCHIVES := $(shell $(PKG_CONFIG) --variable=archives libtam)
 LIBTAM_TUI_ARCHIVES := $(shell $(PKG_CONFIG) --variable=archives libtam-tui 2>/dev/null)
-TAM_ATOM_MIN = 0.6.36
+TAM_ATOM_MIN = 0.6.41
 TAM_ATOM_OK := $(shell $(PKG_CONFIG) --atleast-version=$(TAM_ATOM_MIN) tam-atom 2>/dev/null && echo yes)
 ifeq ($(TAM_ATOM_OK),)
 $(error tam-giza needs tam-atom $(TAM_ATOM_MIN) or later; install it, or add its pkg-config directory to PKG_CONFIG_PATH)

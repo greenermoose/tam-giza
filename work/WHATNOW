@@ -7,6 +7,9 @@ Updated: 2027-01-01, with W13 (0.3.1 implemented on dev)
 
 STATE
 
+  0.3.2 on dev (W14): The window and terminal use the shared Guide; needs libtam
+  0.64.0 and tam-atom 0.6.41.
+
   Version 0.3.1 on dev (installed to ~/.local/bin/tam-giza).
   Fred accepted 0.3.0 on 2027-01-01 (after the W12 B1/B2 fix was
   reinstalled and its reproducer verified). PH04 0.3.1 is

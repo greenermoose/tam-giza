@@ -570,10 +570,11 @@ static void test_parity_actions(const char *ws_dir)
         free(after);
     }
     free(text);
+    /* The shared Guide is no dialog of the program's; again closes it. */
     giza_gui_app_action(app, "guidance");
-    CHECK(giza_gui_app_modal_open(app));
-    giza_gui_app_cancel_modal(app);
     CHECK(!giza_gui_app_modal_open(app));
+    CHECK(has_ink(atom_win_render(win)));
+    giza_gui_app_action(app, "guidance");
 
     /* Commands menu opens over the list and renders. */
     giza_gui_app_action(app, "execute");

@@ -64,7 +64,6 @@ typedef enum {
     MODAL_EDIT,
     MODAL_RESUME,
     MODAL_BODY,
-    MODAL_GUIDE,
     MODAL_CONFIRM_CANCEL,
     MODAL_CONFIRM_CONFLICT
 } modal_kind_t;
@@ -1432,48 +1431,16 @@ static void open_body_modal(giza_gui_app_t *app)
     atom_dialog_open(body, tv);
 }
 
-static void on_guide_finish(atom_widget *owner, bool accepted, void *data)
+/* The shared Guide. It goes over whatever is open and changes nothing. */
+static void show_guide(void *data)
 {
     giza_gui_app_t *app = data;
-    (void)owner;
-    (void)accepted;
-    app->modal = MODAL_NONE;
-    memset(&app->mw, 0, sizeof(app->mw));
-    sync_mode_visibility(app);
-}
-
-static void open_guide_modal(giza_gui_app_t *app)
-{
-    atom_widget *body, *scroller, *vbox, *close_btn;
-    const tam_tui_action_t *list[COMMANDS_MAX];
-    size_t n;
-
-    if (app->modal != MODAL_NONE) return;
-    body = atom_dialog_add(app->win, 500, on_guide_finish, app);
-    if (body == NULL) return;
-    memset(&app->mw, 0, sizeof(app->mw));
-    app->mw.body = body;
-    app->modal = MODAL_GUIDE;
-    atom_box_spacing_set(body, 8);
-    atom_style(atom_label_add(body, "Keys in tam-giza"), "heading");
-    scroller = atom_scroller_add(body);
-    atom_min_size(scroller, 440, 320);
-    vbox = atom_box_add(scroller, ATOM_VERTICAL);
-    atom_box_spacing_set(vbox, 4);
-    n = tam_tui_actions_list(app->actions, "default", list, COMMANDS_MAX);
-    for (size_t i = 0; i < n; i++) {
-        char key[64] = "";
-        char line[192];
-        tam_tui_actions_key(app->actions, "default", list[i]->id,
-                            key, sizeof(key));
-        snprintf(line, sizeof(line), "%-14s  %s",
-                 key[0] != '\0' ? key : "(unbound)",
-                 list[i]->title != NULL ? list[i]->title : list[i]->id);
-        atom_label_add(vbox, line);
-    }
-    close_btn = atom_button_add(body, "Close");
-    atom_on(close_btn, ATOM_CLICKED, on_modal_cancel_btn, app);
-    atom_dialog_open(body, close_btn);
+    atom_guide_open(app->win, &(tam_guide_t){
+        .program = "tam-giza", .version = TAM_GIZA_VERSION,
+        .context = "Your tasks",
+        .intro = "Add a task, edit it, and mark it done. Find searches the "
+                 "list.",
+        .actions = app->actions, .view = "default" });
 }
 
 static void on_command_chosen(atom_widget *owner, const char *id, void *data)
@@ -1542,7 +1509,7 @@ void giza_gui_app_action(giza_gui_app_t *app, const char *id)
     if (app == NULL || id == NULL || app->closed) return;
 
     if (strcmp(id, "guidance") == 0) {
-        open_guide_modal(app);
+        show_guide(app);
         return;
     }
     if (strcmp(id, "execute") == 0) {
@@ -2127,6 +2094,7 @@ giza_gui_app_t *giza_gui_app_open(atom_widget *win,
     app->status = atom_status_add(root);
 
     atom_win_key_filter_set(win, on_win_key_filter, app);
+    atom_guide_bind(win, show_guide, app);
     (void)atom_on(win, ATOM_CLOSE, on_win_close, app);
 
     app->tab = GIZA_TAB_TODAY;

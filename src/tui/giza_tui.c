@@ -256,6 +256,8 @@ void giza_tui_app_attach(giza_tui_app_t *app, tam_tui_t *tui,
     app->tui = tui;
     app->tty = tty;
     tam_tui_use(tui, app->actions, "default");
+    tam_tui_guide_context(tui, "Your tasks",
+        "Add a task, edit it, and mark it done. Find searches the list.");
 }
 
 tam_tui_actions_t *giza_tui_app_actions(giza_tui_app_t *app)
