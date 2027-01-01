@@ -102,6 +102,15 @@ count is a positive integer, and unit is `d` (days), `w` (weeks,
 i.e. 7 days per count), or `mo` (calendar months). Anything else
 is a parse error.
 
+Two optional headers carry recurrence bookkeeping:
+`repeat_anchor: YYYY-MM-DD` is the cadence origin, set from
+`scheduled` (else `due`) when the rule is created and copied
+verbatim to every successor, so a clamped February 28 in a
+January 31 series still schedules March 31 (B1). Editing
+`scheduled`/`due` or changing the rule re-anchors from the new
+dates; clearing the rule clears the anchor; unrelated edits keep
+it. `repeat_of: <id>` on a successor names its source task.
+
 Completing the task (open → `done` only; cancelling never repeats
 it, and completing an already-done task never spawns a second
 successor) creates exactly one successor task with a fresh ID in
@@ -128,6 +137,19 @@ silently losing the recurrence.
 day offset from its `scheduled` (when only `due` is set, `due` is
 the anchor). The successor is created in the workspace by the
 completion helper; callers save it like any other task.
+
+Completion is idempotent across failed saves (B2): front ends
+save the successor before the original, so a failed successor
+save leaves the original open on disk. A crash between the two
+saves is healed by retrying completion, which reuses the linked
+successor instead of spawning a second one; likewise retrying
+`done` on an already-done recurring task whose successor is
+missing spawns it, dated from the retry date (`fixed` stays on
+the anchor cadence, `after-done` counts from the retry).
+Successors written before `repeat_of` existed are recognized by
+title, rule, milestone, and computed dates, and gain the link on
+their next save. Deleting a successor and retrying `done`
+recreates it.
 
 ### Reserved `PH04` entities
 

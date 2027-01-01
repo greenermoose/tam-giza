@@ -887,6 +887,7 @@ static void do_done(giza_gui_app_t *app)
             update_chrome(app);
             return;
         }
+        free(app->pending_successor);
         app->pending_successor = successor_id[0] != '\0'
             ? xstrdup(successor_id) : NULL;
     }
@@ -905,17 +906,31 @@ static void do_done(giza_gui_app_t *app)
     }
     giza_str_list_free(&unblocked);
     project = giza_ui_task_project(&app->ws, task);
-    if (save_task(app, task) == 0) {
+    /* Successor first (B2): a failed successor save keeps the
+     * original unsaved, reports the failure, and retains the pending
+     * successor so a retry can save both. */
+    {
+        bool succ_saved = true;
+
         if (app->pending_successor != NULL) {
             giza_task_t *succ = giza_workspace_find_task(
                 &app->ws, app->pending_successor);
-            if (succ != NULL)
-                (void)save_task(app, succ);
+
+            if (succ == NULL) {
+                set_message(app, "save failed: successor not found");
+                update_chrome(app);
+                succ_saved = false;
+            } else if (save_task(app, succ) != 0) {
+                succ_saved = false;
+            }
         }
-        after_saved(app, done, project);
+        if (succ_saved && save_task(app, task) == 0)
+            after_saved(app, done, project);
+        if (succ_saved) {
+            free(app->pending_successor);
+            app->pending_successor = NULL;
+        }
     }
-    free(app->pending_successor);
-    app->pending_successor = NULL;
 }
 
 static void on_modal_cancel_btn(atom_widget *btn, void *data)
@@ -1056,6 +1071,7 @@ static void on_edit_finish(atom_widget *owner, bool accepted, void *data)
     giza_task_t *task = app->pending_id != NULL
         ? giza_workspace_find_task(&app->ws, app->pending_id) : NULL;
     char done[256];
+    bool succ_saved = true;
     (void)owner;
 
     app->modal = MODAL_NONE;
@@ -1063,14 +1079,21 @@ static void on_edit_finish(atom_widget *owner, bool accepted, void *data)
     if (accepted && validated && task != NULL) {
         giza_project_t *proj = giza_ui_task_project(&app->ws, task);
         snprintf(done, sizeof(done), "%s updated", task->id);
-        int rc = save_task(app, task);
-        if (rc == 0) {
-            if (app->pending_successor != NULL) {
-                giza_task_t *succ = giza_workspace_find_task(
-                    &app->ws, app->pending_successor);
-                if (succ != NULL)
-                    (void)save_task(app, succ);
+        /* Successor first (B2), as in the done action above. */
+        if (app->pending_successor != NULL) {
+            giza_task_t *succ = giza_workspace_find_task(
+                &app->ws, app->pending_successor);
+
+            if (succ == NULL) {
+                set_message(app, "save failed: successor not found");
+                update_chrome(app);
+                succ_saved = false;
+            } else if (save_task(app, succ) != 0) {
+                succ_saved = false;
             }
+        }
+        int rc = succ_saved ? save_task(app, task) : -1;
+        if (rc == 0) {
             free(app->pending_id);
             app->pending_id = NULL;
             after_saved(app, done, proj);
@@ -1083,8 +1106,10 @@ static void on_edit_finish(atom_widget *owner, bool accepted, void *data)
         app->pending_id = NULL;
         app->external_conflict_note = false;
     }
-    free(app->pending_successor);
-    app->pending_successor = NULL;
+    if (succ_saved) {
+        free(app->pending_successor);
+        app->pending_successor = NULL;
+    }
     sync_mode_visibility(app);
 }
 

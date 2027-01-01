@@ -176,6 +176,8 @@ typedef struct giza_task {
     char              *assignee;      /* reserved for PH04 */
     char              *milestone_id;  /* owning milestone ID, or NULL */
     giza_repeat_t      repeat;        /* recurrence rule; NONE = one-off */
+    char              *repeat_anchor; /* cadence origin YYYY-MM-DD or NULL */
+    char              *repeat_of;     /* source task ID for a successor */
     giza_visibility_t  visibility;    /* reserved for PH04; default private */
     bool               billable;      /* reserved for PH04; default false */
     char              *created_at;

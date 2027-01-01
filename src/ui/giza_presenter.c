@@ -35,6 +35,13 @@ static char *xstrdup(const char *s)
     return s != NULL ? strdup(s) : NULL;
 }
 
+static bool str_eq(const char *a, const char *b)
+{
+    a = a != NULL ? a : "";
+    b = b != NULL ? b : "";
+    return strcmp(a, b) == 0;
+}
+
 static char *xstrndup(const char *s, size_t n)
 {
     char *copy = malloc(n + 1);
@@ -449,6 +456,9 @@ bool giza_ui_apply_edit_ex(giza_workspace_t *ws, giza_task_t *task,
     const giza_project_t *project = NULL;
     const giza_milestone_t *milestone = NULL;
     giza_repeat_t repeat;
+    giza_repeat_t old_repeat;
+    char *old_scheduled = NULL;
+    char *old_due = NULL;
     giza_str_list_t tags;
     char now[21];
     char today[11];
@@ -544,6 +554,9 @@ bool giza_ui_apply_edit_ex(giza_workspace_t *ws, giza_task_t *task,
     }
 
     /* Apply only after all validation succeeded. */
+    old_scheduled = xstrdup(task->scheduled);
+    old_due = xstrdup(task->due);
+    old_repeat = task->repeat;
     giza_set_str(&task->project_id, project != NULL ? project->id : NULL);
     task->priority = priority;
     giza_set_str(&task->scheduled,
@@ -564,6 +577,17 @@ bool giza_ui_apply_edit_ex(giza_workspace_t *ws, giza_task_t *task,
     giza_set_str(&task->milestone_id,
                  milestone != NULL ? milestone->id : NULL);
     task->repeat = repeat;
+    /* Re-anchor only when the rule or its dates actually changed, so
+     * editing an unrelated field never drifts a clamped successor. */
+    if (old_repeat.mode != repeat.mode ||
+        old_repeat.count != repeat.count ||
+        old_repeat.unit != repeat.unit ||
+        !str_eq(old_scheduled, task->scheduled) ||
+        !str_eq(old_due, task->due)) {
+        (void)giza_task_refresh_repeat_anchor(task);
+    }
+    free(old_scheduled);
+    free(old_due);
     if (successor_id != NULL) {
         successor_id[0] = '\0';
     }

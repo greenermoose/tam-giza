@@ -612,6 +612,8 @@ static int cmd_add(int argc, char **argv, const cli_globals_t *g) {
     if (err == GIZA_OK) err = giza_set_str(&task.resume_note, resume_note);
     if (err == GIZA_OK) err = giza_set_str(&task.body, body);
     if (err != GIZA_OK) { code = err_exit(err, "set field"); goto out; }
+    err = giza_task_refresh_repeat_anchor(&task);
+    if (err != GIZA_OK) { code = err_exit(err, "set repeat_anchor"); goto out; }
     task.billable = billable;
     if (vis_arg != NULL) {
         if (!giza_visibility_from_str(vis_arg, &task.visibility)) {
@@ -1518,6 +1520,7 @@ static int cmd_edit(int argc, char **argv, const cli_globals_t *g) {
     giza_task_t *task;
     giza_task_state_t new_state;
     bool state_changed = false;
+    bool anchor_dirty = false;
     int code = EXIT_OK;
     giza_err_t err;
     size_t i;
@@ -1598,6 +1601,8 @@ static int cmd_edit(int argc, char **argv, const cli_globals_t *g) {
             if (!parse_date_opt(arg, val)) { code = EXIT_USAGE; goto out; }
             err = giza_set_str(field, strcmp(val, "none") == 0 ? NULL : val);
             if (err != GIZA_OK) { code = err_exit(err, "set date"); goto out; }
+            if (field == &task->scheduled || field == &task->due)
+                anchor_dirty = true;
         } else if (strcmp(arg, "--waiting-on") == 0) {
             code = take_value(argc, argv, &i, arg, &val);
             if (code != EXIT_OK) goto out;
@@ -1668,6 +1673,7 @@ static int cmd_edit(int argc, char **argv, const cli_globals_t *g) {
                 fprintf(stderr, "tam-giza: invalid repeat rule '%s'\n", val);
                 code = EXIT_USAGE; goto out;
             }
+            anchor_dirty = true;
         } else if (strcmp(arg, "--body") == 0) {
             code = take_value(argc, argv, &i, arg, &val);
             if (code != EXIT_OK) goto out;
@@ -1678,6 +1684,10 @@ static int cmd_edit(int argc, char **argv, const cli_globals_t *g) {
             code = EXIT_USAGE;
             goto out;
         }
+    }
+    if (anchor_dirty) {
+        err = giza_task_refresh_repeat_anchor(task);
+        if (err != GIZA_OK) { code = err_exit(err, "set repeat_anchor"); goto out; }
     }
     if (giza_now_utc(now) != GIZA_OK) {
         fprintf(stderr, "tam-giza: cannot read current time\n");
@@ -1702,18 +1712,24 @@ static int cmd_edit(int argc, char **argv, const cli_globals_t *g) {
             err = giza_set_str(&task->updated_at, now);
         }
         if (err != GIZA_OK) { code = err_exit(err, "update task"); goto out; }
+        /* Successor first: if its save fails the original stays open
+         * on disk and a retry completes cleanly (B2). */
+        if (successor_id[0] != '\0') {
+            giza_task_t *succ = giza_workspace_find_task(&ws, successor_id);
+            if (succ == NULL) {
+                code = err_exit(GIZA_ERR_NOT_FOUND, "save successor task");
+                goto out;
+            }
+            err = giza_save_task(&ws, succ, false);
+            if (err != GIZA_OK) {
+                code = err_exit(err, "save successor task");
+                goto out;
+            }
+        }
         task->dirty = true;
         err = giza_save_task(&ws, task, false);
         if (err != GIZA_OK) { code = err_exit(err, "save task"); goto out; }
         if (successor_id[0] != '\0') {
-            giza_task_t *succ = giza_workspace_find_task(&ws, successor_id);
-            if (succ != NULL) {
-                err = giza_save_task(&ws, succ, false);
-                if (err != GIZA_OK) {
-                    code = err_exit(err, "save successor task");
-                    goto out;
-                }
-            }
             printf("%s updated\nsuccessor: %s\n", id, successor_id);
         } else {
             printf("%s updated\n", id);
@@ -1804,17 +1820,23 @@ static int cmd_done(int argc, char **argv, const cli_globals_t *g) {
             }
         }
         if (err != GIZA_OK) { code = err_exit(err, "transition task"); goto out; }
-        task->dirty = true;
-        err = giza_save_task(&ws, task, false);
-        if (err != GIZA_OK) { code = err_exit(err, "save task"); goto out; }
+        /* Successor first (B2): a failed successor save leaves the
+         * original untouched on disk, ready for a clean retry. */
         if (successor_id[0] != '\0') {
             giza_task_t *succ = giza_workspace_find_task(&ws, successor_id);
-            if (succ == NULL ||
-                giza_save_task(&ws, succ, false) != GIZA_OK) {
-                code = err_exit(GIZA_ERR_IO, "save successor task");
+            if (succ == NULL) {
+                code = err_exit(GIZA_ERR_NOT_FOUND, "save successor task");
+                goto out;
+            }
+            err = giza_save_task(&ws, succ, false);
+            if (err != GIZA_OK) {
+                code = err_exit(err, "save successor task");
                 goto out;
             }
         }
+        task->dirty = true;
+        err = giza_save_task(&ws, task, false);
+        if (err != GIZA_OK) { code = err_exit(err, "save task"); goto out; }
         printf("%s -> %s\n", id, cancel ? "cancelled" : "done");
         if (successor_id[0] != '\0') {
             printf("successor: %s\n", successor_id);

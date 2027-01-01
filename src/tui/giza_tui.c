@@ -572,14 +572,24 @@ static void apply_edit(giza_tui_app_t *app, tam_tui_t *tui)
                  task->id, successor_id);
     else
         snprintf(done, sizeof(done), "%s updated", task->id);
-    if (save_task(app, tui, task) == 0) {
+    /* Successor first (B2): a failed successor save keeps the
+     * original unsaved and reports the failure instead of success. */
+    {
+        bool succ_saved = true;
+
         if (successor_id[0] != '\0') {
             giza_task_t *succ =
                 giza_workspace_find_task(&app->ws, successor_id);
-            if (succ != NULL)
-                (void)save_task(app, tui, succ);
+
+            if (succ == NULL) {
+                set_message(app, "save failed: successor not found");
+                succ_saved = false;
+            } else if (save_task(app, tui, succ) != 0) {
+                succ_saved = false;
+            }
         }
-        saved(app, done, own_project);
+        if (succ_saved && save_task(app, tui, task) == 0)
+            saved(app, done, own_project);
     }
 }
 
@@ -701,15 +711,21 @@ static void do_done(giza_tui_app_t *app, tam_tui_t *tui)
     giza_str_list_free(&unblocked);
     {
         giza_project_t *project = task_project(app, task);
-        if (save_task(app, tui, task) == 0) {
-            if (successor_id[0] != '\0') {
-                giza_task_t *succ =
-                    giza_workspace_find_task(&app->ws, successor_id);
-                if (succ != NULL)
-                    (void)save_task(app, tui, succ);
+        bool succ_saved = true;
+
+        if (successor_id[0] != '\0') {
+            giza_task_t *succ =
+                giza_workspace_find_task(&app->ws, successor_id);
+
+            if (succ == NULL) {
+                set_message(app, "save failed: successor not found");
+                succ_saved = false;
+            } else if (save_task(app, tui, succ) != 0) {
+                succ_saved = false;
             }
-            saved(app, done, project);
         }
+        if (succ_saved && save_task(app, tui, task) == 0)
+            saved(app, done, project);
     }
 }
 

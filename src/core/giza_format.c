@@ -754,6 +754,34 @@ giza_err_t giza_parse_task(const char *text, size_t len,
                 goto fail;
             }
             free(tmp);
+        } else if (tam_sv_eq_cstr(k, "repeat_anchor")) {
+            tam_sv_t tv = tam_sv_trim(v);
+
+            if (tv.len > 0) {
+                err = sv_to_cstr(tv, &task->repeat_anchor);
+                if (err != GIZA_OK) {
+                    goto fail;
+                }
+                if (!giza_valid_date(task->repeat_anchor)) {
+                    set_perr(perr, lineno, "invalid repeat_anchor date");
+                    err = GIZA_ERR_PARSE;
+                    goto fail;
+                }
+            }
+        } else if (tam_sv_eq_cstr(k, "repeat_of")) {
+            tam_sv_t tv = tam_sv_trim(v);
+
+            if (tv.len > 0) {
+                err = sv_to_cstr(tv, &task->repeat_of);
+                if (err != GIZA_OK) {
+                    goto fail;
+                }
+                if (!giza_valid_id(task->repeat_of)) {
+                    set_perr(perr, lineno, "invalid repeat_of id");
+                    err = GIZA_ERR_PARSE;
+                    goto fail;
+                }
+            }
         } else if (tam_sv_eq_cstr(k, "visibility")) {
             char *tmp = NULL;
             bool ok;
@@ -879,7 +907,9 @@ giza_err_t giza_format_task(const giza_task_t *task,
         if (giza_repeat_to_str(&task->repeat, rule, sizeof rule) >= 0) {
             s = append_kv(s, "repeat", rule);
         }
+        s = append_kv(s, "repeat_anchor", task->repeat_anchor);
     }
+    s = append_kv(s, "repeat_of", task->repeat_of);
     if (task->visibility != GIZA_VISIBILITY_PRIVATE) {
         s = append_kv(s, "visibility", giza_visibility_to_str(task->visibility));
     }

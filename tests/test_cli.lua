@@ -500,6 +500,99 @@ test("milestones and recurrence (0.3.0)", function()
   eq(rc, 0, "check passes on the 0.3.0 workspace (stderr/out: " .. out .. ")")
 end)
 
+test("fixed monthly cadence keeps the anchor day (B1)", function()
+  local ws = fresh_ws()
+  local rc, out, err = run({ "-w", ws, "--today", "2027-01-31", "add",
+    "--state", "next", "--scheduled", "2027-01-31", "--due", "2027-02-02",
+    "--repeat", "fixed 1mo", "Submit timesheet" })
+  eq(rc, 0, "B1 add exit (stderr: " .. err .. ")")
+  local tid = out:gsub("\n$", "")
+  local orig = read_file(path(ws, "tasks/" .. tid .. ".md"))
+  check(orig ~= nil and has(orig, "repeat_anchor: 2027-01-31"),
+        "new recurring task records its anchor")
+
+  rc, out, err = run({ "-w", ws, "--today", "2027-01-31", "done", tid })
+  eq(rc, 0, "B1 first done exit (stderr: " .. err .. ")")
+  local succ_id = out:match("successor: (%S+)")
+  check(succ_id ~= nil, "B1 first done reports a successor")
+  local succ = succ_id and read_file(path(ws, "tasks/" .. succ_id .. ".md"))
+  check(succ ~= nil and has(succ, "scheduled: 2027-02-28"),
+        "B1 successor clamps to Feb 28")
+  check(succ ~= nil and has(succ, "repeat_anchor: 2027-01-31"),
+        "B1 successor keeps the Jan 31 anchor")
+  check(succ ~= nil and has(succ, "repeat_of: " .. tid),
+        "B1 successor links back to its source")
+
+  rc, out, err = run({ "-w", ws, "--today", "2027-02-28", "done", succ_id })
+  eq(rc, 0, "B1 second done exit (stderr: " .. err .. ")")
+  local third_id = out:match("successor: (%S+)")
+  check(third_id ~= nil, "B1 second done reports a successor")
+  local third = third_id and read_file(path(ws, "tasks/" .. third_id .. ".md"))
+  check(third ~= nil and has(third, "scheduled: 2027-03-31"),
+        "B1 March occurrence is Mar 31, not Mar 28")
+  check(third ~= nil and has(third, "due: 2027-04-02"),
+        "B1 March due keeps its offset")
+
+  rc, out, err = run({ "-w", ws, "--today", "2027-03-31", "done", third_id })
+  eq(rc, 0, "B1 third done exit (stderr: " .. err .. ")")
+  local fourth_id = out:match("successor: (%S+)")
+  local fourth = fourth_id and read_file(path(ws, "tasks/" .. fourth_id .. ".md"))
+  check(fourth ~= nil and has(fourth, "scheduled: 2027-04-30"),
+        "B1 April occurrence clamps to Apr 30")
+  check(fourth ~= nil and has(fourth, "due: 2027-05-02"),
+        "B1 April due keeps its offset")
+end)
+
+test("retrying done heals a missing successor (B2)", function()
+  local ws = fresh_ws()
+  local rc, out, err = run({ "-w", ws, "--today", "2027-01-31", "add",
+    "--state", "next", "--scheduled", "2027-01-31", "--due", "2027-02-02",
+    "--repeat", "fixed 1mo", "Submit timesheet" })
+  eq(rc, 0, "B2 add exit (stderr: " .. err .. ")")
+  local tid = out:gsub("\n$", "")
+  rc, out, err = run({ "-w", ws, "--today", "2027-01-31", "done", tid })
+  eq(rc, 0, "B2 first done exit (stderr: " .. err .. ")")
+  local succ_id = out:match("successor: (%S+)")
+  check(succ_id ~= nil, "B2 first done reports a successor")
+
+  -- Simulate the failed successor save: parent saved done, successor
+  -- never reached disk. A retry must recreate exactly one successor.
+  succ_id = succ_id or "t-20270131-0002"
+  os.remove(path(ws, "tasks/" .. succ_id .. ".md"))
+  rc, out, err = run({ "-w", ws, "--today", "2027-01-31", "done", tid })
+  eq(rc, 0, "B2 heal retry exit (stderr: " .. err .. ")")
+  local healed_id = out:match("successor: (%S+)")
+  check(healed_id ~= nil, "B2 retry reports the healed successor")
+  local healed = healed_id and read_file(path(ws, "tasks/" .. healed_id .. ".md"))
+  check(healed ~= nil and has(healed, "scheduled: 2027-02-28"),
+        "B2 healed successor scheduled Feb 28")
+
+  -- A further retry spawns nothing more.
+  rc, out = run({ "-w", ws, "--today", "2027-01-31", "done", tid })
+  eq(rc, 0, "B2 second retry exit")
+  check(not has(out, "successor:"), "B2 second retry spawns nothing")
+  check(not exists(path(ws, "tasks/t-20270131-0003.md")), "B2 no extra task file")
+
+  -- Successor saved but crash before the parent save: parent still
+  -- open on disk next to its successor. Completing it must reuse the
+  -- existing successor, not spawn a second one.
+  local parent = read_file(path(ws, "tasks/" .. tid .. ".md"))
+  check(parent ~= nil and parent:find("state: done", 1, true) ~= nil,
+        "B2 parent saved done before crash simulation")
+  if parent then
+    write_file(path(ws, "tasks/" .. tid .. ".md"),
+               (parent:gsub("state: done", "state: next")))
+  end
+  rc, out, err = run({ "-w", ws, "--today", "2027-01-31", "done", tid })
+  eq(rc, 0, "B2 crash-state retry exit (stderr: " .. err .. ")")
+  check(has(out, "successor: " .. (healed_id or succ_id)),
+        "B2 crash-state retry reuses the saved successor")
+  check(not exists(path(ws, "tasks/t-20270131-0003.md")),
+        "B2 crash-state retry spawns no duplicate")
+  rc, out = run({ "-w", ws, "show", tid })
+  check(has(out, "state: done"), "B2 parent ends done")
+end)
+
 cleanup()
 if failures > 0 then
   io.stderr:write(string.format("%d CLI test failure(s)\n", failures))

@@ -167,11 +167,19 @@ giza_err_t giza_repeat_next(const giza_task_t *task,
                             const char *completed_date,
                             char scheduled_out[11], char due_out[11]);
 
+/* Reset repeat_anchor from the task's current anchor date (scheduled,
+ * else due); clears it when the task carries no repeat rule. Callers
+ * invoke this when a rule is created or scheduled/due is edited, never
+ * when spawning a successor (which copies the anchor verbatim). */
+giza_err_t giza_task_refresh_repeat_anchor(giza_task_t *task);
+
 /* Complete a task, spawning its recurrence successor when the task was
  * open, is done (not cancelled), and carries a repeat rule. On success
  * successor_id (when non-NULL) holds the new task's ID, or "" when no
  * successor was spawned; completing an already-closed task never spawns
- * a second successor. The successor is added to ws (unsaved; caller
+ * a second successor, but an already-done recurring task whose successor
+ * is missing (a failed earlier save) spawns it now, dated from the
+ * retry's today. The successor is added to ws (unsaved; caller
  * saves it) and ws->tasks may reallocate, so re-find *task by ID after
  * this call. Returns GIZA_ERR_INVALID without mutating *task when a
  * recurring task has no anchor date. */

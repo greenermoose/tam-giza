@@ -967,11 +967,86 @@ static bool add_interval(tam_date_t anchor, const giza_repeat_t *repeat,
     return tam_date_add_days(anchor, step * k, out) == 0;
 }
 
+giza_err_t giza_task_refresh_repeat_anchor(giza_task_t *task) {
+    const char *anchor;
+
+    if (task == NULL) {
+        return GIZA_ERR_INVALID;
+    }
+    if (task->repeat.mode == GIZA_REPEAT_NONE) {
+        free(task->repeat_anchor);
+        task->repeat_anchor = NULL;
+        return GIZA_OK;
+    }
+    anchor = task->scheduled != NULL && task->scheduled[0] != '\0'
+                 ? task->scheduled
+                 : task->due;
+    if (anchor == NULL || anchor[0] == '\0') {
+        free(task->repeat_anchor);
+        task->repeat_anchor = NULL;
+        return GIZA_OK;
+    }
+    if (!giza_valid_date(anchor)) {
+        return GIZA_ERR_INVALID;
+    }
+    return giza_set_str(&task->repeat_anchor, anchor);
+}
+
+/* The successor already spawned for parent, or NULL. A linked
+ * successor (repeat_of) always wins; otherwise a legacy 0.3.0
+ * successor is recognized by the title, rule, milestone, and dates
+ * computed from parent, so pre-link workspaces heal without
+ * duplicating. *linked reports which kind matched. */
+static giza_task_t *find_successor(giza_workspace_t *ws,
+                                   const giza_task_t *parent,
+                                   const char *next_scheduled,
+                                   const char *next_due, bool *linked) {
+    for (size_t i = 0; i < ws->tasks_len; i++) {
+        giza_task_t *t = &ws->tasks[i];
+
+        if (t->id == NULL || parent->id == NULL ||
+            strcmp(t->id, parent->id) == 0) {
+            continue;
+        }
+        if (t->repeat_of != NULL &&
+            strcmp(t->repeat_of, parent->id) == 0) {
+            *linked = true;
+            return t;
+        }
+    }
+    for (size_t i = 0; i < ws->tasks_len; i++) {
+        giza_task_t *t = &ws->tasks[i];
+        const char *ts = t->scheduled != NULL ? t->scheduled : "";
+        const char *td = t->due != NULL ? t->due : "";
+        const char *ps = next_scheduled != NULL ? next_scheduled : "";
+        const char *pd = next_due != NULL ? next_due : "";
+
+        if (t->id == NULL || parent->id == NULL ||
+            strcmp(t->id, parent->id) == 0 || t->repeat_of != NULL ||
+            t->repeat.mode != parent->repeat.mode ||
+            t->repeat.count != parent->repeat.count ||
+            t->repeat.unit != parent->repeat.unit ||
+            t->title == NULL || parent->title == NULL ||
+            strcmp(t->title, parent->title) != 0 ||
+            strcmp(t->milestone_id != NULL ? t->milestone_id : "",
+                   parent->milestone_id != NULL
+                       ? parent->milestone_id
+                       : "") != 0 ||
+            strcmp(ts, ps) != 0 || strcmp(td, pd) != 0) {
+            continue;
+        }
+        *linked = false;
+        return t;
+    }
+    return NULL;
+}
+
 giza_err_t giza_repeat_next(const giza_task_t *task,
                             const char *completed_date,
                             char scheduled_out[11], char due_out[11]) {
-    tam_date_t completed, anchor, next;
+    tam_date_t completed, anchor, cadence, next;
     const char *anchor_str;
+    const char *cadence_str;
     bool has_scheduled;
 
     if (task == NULL || scheduled_out == NULL || due_out == NULL ||
@@ -989,6 +1064,15 @@ giza_err_t giza_repeat_next(const giza_task_t *task,
         !parse_ymd(anchor_str, &anchor) || !parse_ymd(completed_date, &completed)) {
         return GIZA_ERR_INVALID;
     }
+    /* Fixed cadence runs from the persisted anchor when present, so a
+     * clamped successor (Feb 28 for a Jan 31 series) does not drift. */
+    cadence_str = task->repeat_anchor != NULL &&
+                          task->repeat_anchor[0] != '\0'
+                      ? task->repeat_anchor
+                      : anchor_str;
+    if (!parse_ymd(cadence_str, &cadence)) {
+        return GIZA_ERR_INVALID;
+    }
 
     if (task->repeat.mode == GIZA_REPEAT_AFTER_DONE) {
         if (!add_interval(completed, &task->repeat, 1, &next)) {
@@ -999,7 +1083,7 @@ giza_err_t giza_repeat_next(const giza_task_t *task,
         bool found = false;
 
         for (k = 0; k <= 200000; k++) {
-            if (!add_interval(anchor, &task->repeat, k, &next)) {
+            if (!add_interval(cadence, &task->repeat, k, &next)) {
                 return GIZA_ERR_INVALID;
             }
             if (tam_date_cmp(next, completed) > 0) {
@@ -1041,7 +1125,7 @@ giza_err_t giza_task_complete_with_recurrence(giza_workspace_t *ws,
                                               char successor_id[32]) {
     char next_scheduled[11] = "";
     char next_due[11] = "";
-    bool was_open, recur;
+    bool was_open, recur, heal;
     giza_task_t succ;
     char idbuf[32];
     giza_err_t err;
@@ -1055,15 +1139,59 @@ giza_err_t giza_task_complete_with_recurrence(giza_workspace_t *ws,
     }
     was_open = giza_task_is_open(task);
     recur = was_open && task->repeat.mode != GIZA_REPEAT_NONE;
-    if (recur) {
+    /* Already done with a rule but no successor on disk: the B2 state
+     * left by a failed successor save. Retrying heals it. */
+    heal = !was_open && task->state == GIZA_TASK_DONE &&
+           task->repeat.mode != GIZA_REPEAT_NONE;
+    if (recur || heal) {
+        bool linked = false;
+        giza_task_t *existing;
+
+        /* Heal dating uses the retry's logical today, like a normal
+         * completion: fixed cadence stays on the anchor cadence, and
+         * after-done counts from the successful retry. (completed_at
+         * is wall-clock UTC and diverges from the logical today.) */
         err = giza_repeat_next(task, today, next_scheduled, next_due);
         if (err != GIZA_OK) {
             return err;
         }
+        existing = find_successor(ws, task, next_scheduled, next_due,
+                                  &linked);
+        if (existing != NULL) {
+            char existing_id[32];
+
+            snprintf(existing_id, sizeof existing_id, "%s",
+                     existing->id != NULL ? existing->id : "");
+            if (!linked) {
+                err = giza_set_str(&existing->repeat_of, task->id);
+                if (err != GIZA_OK) {
+                    return err;
+                }
+                existing->dirty = true;
+            }
+            if (was_open) {
+                err = giza_task_set_state(task, GIZA_TASK_DONE, now_utc);
+                if (err != GIZA_OK) {
+                    return err;
+                }
+                if (successor_id != NULL) {
+                    snprintf(successor_id, 32, "%s", existing_id);
+                }
+            } else if (existing->dirty && successor_id != NULL) {
+                /* Unsaved successor: a legacy backfill just now, or a
+                 * linked successor whose save failed earlier in this
+                 * session. Report it so the caller saves it; a saved
+                 * successor stays silent on a plain retry. */
+                snprintf(successor_id, 32, "%s", existing_id);
+            }
+            return GIZA_OK;
+        }
     }
-    err = giza_task_set_state(task, GIZA_TASK_DONE, now_utc);
-    if (err != GIZA_OK || !recur) {
-        return err;
+    if (!heal) {
+        err = giza_task_set_state(task, GIZA_TASK_DONE, now_utc);
+        if (err != GIZA_OK || !recur) {
+            return err;
+        }
     }
 
     err = giza_workspace_next_task_id(ws, today, idbuf);
@@ -1082,6 +1210,10 @@ giza_err_t giza_task_complete_with_recurrence(giza_workspace_t *ws,
     if (err == GIZA_OK) err = giza_set_str(&succ.project_id, task->project_id);
     if (err == GIZA_OK) err = giza_set_str(&succ.milestone_id, task->milestone_id);
     if (err == GIZA_OK) err = giza_set_str(&succ.assignee, task->assignee);
+    if (err == GIZA_OK) {
+        err = giza_set_str(&succ.repeat_anchor, task->repeat_anchor);
+    }
+    if (err == GIZA_OK) err = giza_set_str(&succ.repeat_of, task->id);
     if (err == GIZA_OK && next_scheduled[0] != '\0') {
         err = giza_set_str(&succ.scheduled, next_scheduled);
     }

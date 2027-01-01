@@ -51,6 +51,9 @@ typedef struct {
     bool read_only;
     const char *milestone_id;
     const char *repeat_rule;
+    const char *repeat_anchor;
+    const char *repeat_of;
+    const char *completed_at;
 } task_spec_t;
 
 static giza_task_t *add_spec(giza_workspace_t *ws, const task_spec_t *s) {
@@ -82,6 +85,12 @@ static giza_task_t *add_spec(giza_workspace_t *ws, const task_spec_t *s) {
     t.format_version = s->format_version ? s->format_version : 1;
     t.read_only = s->read_only;
     if (giza_set_str(&t.milestone_id, s->milestone_id) != GIZA_OK) {
+        giza_task_free(&t);
+        return NULL;
+    }
+    if (giza_set_str(&t.repeat_anchor, s->repeat_anchor) != GIZA_OK ||
+        giza_set_str(&t.repeat_of, s->repeat_of) != GIZA_OK ||
+        giza_set_str(&t.completed_at, s->completed_at) != GIZA_OK) {
         giza_task_free(&t);
         return NULL;
     }
@@ -702,6 +711,30 @@ static void test_recurrence_next(void) {
     CHECK_EQ_STR(sched, "2027-03-31");
     CHECK_EQ_STR(due, "2027-04-02");
 
+    /* B1: the clamped Feb 28 successor carries the Jan 31 anchor, so
+     * completing it still lands on Mar 31, not Mar 28. */
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-anchored", .title = "Anchored", .state = GIZA_TASK_NEXT,
+        .scheduled = "2027-02-28", .due = "2027-03-02",
+        .repeat_rule = "fixed 1mo", .repeat_anchor = "2027-01-31"}) != NULL);
+    t = giza_workspace_find_task_const(&ws, "t-anchored");
+    CHECK(giza_repeat_next(t, "2027-02-28", sched, due) == GIZA_OK);
+    CHECK_EQ_STR(sched, "2027-03-31");
+    CHECK_EQ_STR(due, "2027-04-02");
+
+    /* The refresh helper anchors a new rule and clears it when off. */
+    {
+        giza_task_t *m =
+            giza_workspace_find_task(&ws, "t-anchored");
+
+        CHECK(m != NULL);
+        CHECK(giza_task_refresh_repeat_anchor(m) == GIZA_OK);
+        CHECK_EQ_STR(m->repeat_anchor, "2027-02-28");
+        memset(&m->repeat, 0, sizeof m->repeat);
+        CHECK(giza_task_refresh_repeat_anchor(m) == GIZA_OK);
+        CHECK(m->repeat_anchor == NULL);
+    }
+
     /* Missed occurrences collapse: Jan 8/15 are past, next is Jan 22. */
     t = giza_workspace_find_task_const(&ws, "t-weekly");
     CHECK(giza_repeat_next(t, "2027-01-20", sched, due) == GIZA_OK);
@@ -758,6 +791,7 @@ static void test_recurrence_spawn(void) {
         .state = GIZA_TASK_DOING, .scheduled = "2027-01-31",
         .due = "2027-02-02", .resume_note = "half done",
         .milestone_id = "m-20270131-0001", .repeat_rule = "fixed 1mo",
+        .repeat_anchor = "2027-01-31",
         .blocked_by = blockers, .tags = tags}) != NULL);
 
     task = giza_workspace_find_task(&ws, "t-20270131-0001");
@@ -782,6 +816,8 @@ static void test_recurrence_spawn(void) {
         CHECK_EQ_STR(succ->due, "2027-03-02");
         CHECK(succ->repeat.mode == GIZA_REPEAT_FIXED);
         CHECK(succ->repeat.count == 1 && succ->repeat.unit == 'm');
+        CHECK_EQ_STR(succ->repeat_anchor, "2027-01-31");
+        CHECK_EQ_STR(succ->repeat_of, "t-20270131-0001");
         CHECK_EQ_STR(succ->milestone_id, "m-20270131-0001");
         CHECK(succ->tags.len == 1);
         CHECK_EQ_STR(succ->tags.items[0], "billing");
@@ -791,7 +827,15 @@ static void test_recurrence_spawn(void) {
         CHECK(succ->completed_at == NULL);
     }
 
-    /* Completing the already-done original must not spawn a second one. */
+    /* Completing the already-done original must not spawn a second one.
+     * The caller saved the successor by now, as every front end does. */
+    {
+        giza_task_t *saved_succ =
+            giza_workspace_find_task(&ws, successor_id);
+
+        CHECK(saved_succ != NULL);
+        saved_succ->dirty = false;
+    }
     successor_id[0] = 'x';
     CHECK(giza_task_complete_with_recurrence(&ws, task,
                                              "2027-01-31T11:00:00Z",
@@ -811,6 +855,117 @@ static void test_recurrence_spawn(void) {
                                              "2027-01-31", NULL)
           == GIZA_ERR_INVALID);
     CHECK(task->state == GIZA_TASK_NEXT);
+    giza_workspace_free(&ws);
+}
+
+/* B2: a successor write that failed after the original was saved done
+ * must be healable by retrying completion, without ever duplicating. */
+static void test_recurrence_heal_and_reuse(void) {
+    giza_workspace_t ws;
+    char successor_id[32];
+    giza_task_t *task;
+    const giza_task_t *succ;
+    size_t before;
+
+    /* Heal: done parent, no successor; a retry weeks later spawns the
+     * next cadence date after the retry date (missed Feb 28 collapses
+     * into Mar 31, still on the Jan 31 anchor cadence). */
+    giza_workspace_init(&ws);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-20270131-0001", .title = "Submit timesheet",
+        .state = GIZA_TASK_DONE, .scheduled = "2027-01-31",
+        .due = "2027-02-02", .milestone_id = "m-20270131-0001",
+        .repeat_rule = "fixed 1mo", .repeat_anchor = "2027-01-31",
+        .completed_at = "2027-01-31T10:00:00Z"}) != NULL);
+    task = giza_workspace_find_task(&ws, "t-20270131-0001");
+    CHECK(task != NULL);
+    before = ws.tasks_len;
+    CHECK(giza_task_complete_with_recurrence(&ws, task,
+                                             "2027-03-05T09:00:00Z",
+                                             "2027-03-05",
+                                             successor_id) == GIZA_OK);
+    CHECK(successor_id[0] != '\0');
+    CHECK(ws.tasks_len == before + 1);
+    succ = giza_workspace_find_task_const(&ws, successor_id);
+    CHECK(succ != NULL);
+    if (succ != NULL) {
+        CHECK_EQ_STR(succ->scheduled, "2027-03-31");
+        CHECK_EQ_STR(succ->due, "2027-04-02");
+        CHECK_EQ_STR(succ->repeat_anchor, "2027-01-31");
+        CHECK_EQ_STR(succ->repeat_of, "t-20270131-0001");
+    }
+    /* Caller saved the healed successor; a further retry is silent. */
+    {
+        giza_task_t *saved_succ =
+            giza_workspace_find_task(&ws, successor_id);
+
+        CHECK(saved_succ != NULL);
+        saved_succ->dirty = false;
+    }
+    task = giza_workspace_find_task(&ws, "t-20270131-0001");
+    successor_id[0] = 'x';
+    CHECK(giza_task_complete_with_recurrence(&ws, task,
+                                             "2027-03-06T09:00:00Z",
+                                             "2027-03-06",
+                                             successor_id) == GIZA_OK);
+    CHECK_EQ_STR(successor_id, "");
+    CHECK(ws.tasks_len == before + 1);
+    giza_workspace_free(&ws);
+
+    /* Reuse: open parent whose successor was saved first (crash before
+     * the parent save) completes without spawning a second successor. */
+    giza_workspace_init(&ws);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-20270131-0001", .title = "Submit timesheet",
+        .state = GIZA_TASK_NEXT, .scheduled = "2027-01-31",
+        .due = "2027-02-02", .milestone_id = "m-20270131-0001",
+        .repeat_rule = "fixed 1mo", .repeat_anchor = "2027-01-31"}) != NULL);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-20270131-0002", .title = "Submit timesheet",
+        .state = GIZA_TASK_NEXT, .scheduled = "2027-02-28",
+        .due = "2027-03-02", .milestone_id = "m-20270131-0001",
+        .repeat_rule = "fixed 1mo", .repeat_anchor = "2027-01-31",
+        .repeat_of = "t-20270131-0001"}) != NULL);
+    task = giza_workspace_find_task(&ws, "t-20270131-0001");
+    CHECK(task != NULL);
+    before = ws.tasks_len;
+    CHECK(giza_task_complete_with_recurrence(&ws, task,
+                                             "2027-01-31T10:00:00Z",
+                                             "2027-01-31",
+                                             successor_id) == GIZA_OK);
+    CHECK_EQ_STR(successor_id, "t-20270131-0002");
+    CHECK(ws.tasks_len == before);
+    task = giza_workspace_find_task(&ws, "t-20270131-0001");
+    CHECK(task != NULL && task->state == GIZA_TASK_DONE);
+    giza_workspace_free(&ws);
+
+    /* Legacy: a 0.3.0 successor without repeat_of is recognized, not
+     * duplicated, and gains the link for the next save. */
+    giza_workspace_init(&ws);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-20270131-0001", .title = "Submit timesheet",
+        .state = GIZA_TASK_DONE, .scheduled = "2027-01-31",
+        .due = "2027-02-02", .milestone_id = "m-20270131-0001",
+        .repeat_rule = "fixed 1mo", .repeat_anchor = "2027-01-31",
+        .completed_at = "2027-01-31T10:00:00Z"}) != NULL);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-20270131-0002", .title = "Submit timesheet",
+        .state = GIZA_TASK_NEXT, .scheduled = "2027-02-28",
+        .due = "2027-03-02", .milestone_id = "m-20270131-0001",
+        .repeat_rule = "fixed 1mo", .repeat_anchor = "2027-01-31"}) != NULL);
+    task = giza_workspace_find_task(&ws, "t-20270131-0001");
+    CHECK(task != NULL);
+    before = ws.tasks_len;
+    CHECK(giza_task_complete_with_recurrence(&ws, task,
+                                             "2027-02-01T09:00:00Z",
+                                             "2027-02-01",
+                                             successor_id) == GIZA_OK);
+    CHECK_EQ_STR(successor_id, "t-20270131-0002");
+    CHECK(ws.tasks_len == before);
+    succ = giza_workspace_find_task_const(&ws, "t-20270131-0002");
+    CHECK(succ != NULL);
+    if (succ != NULL)
+        CHECK_EQ_STR(succ->repeat_of, "t-20270131-0001");
     giza_workspace_free(&ws);
 }
 
@@ -907,6 +1062,7 @@ int main(void) {
     test_deterministic_ordering();
     test_recurrence_next();
     test_recurrence_spawn();
+    test_recurrence_heal_and_reuse();
     test_milestone_progress_and_check();
 
     if (g_failures > 0) {

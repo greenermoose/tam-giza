@@ -84,8 +84,9 @@ status: open
 ```
 
 Task files may carry `milestone: <id>` and a `repeat:` rule
-(`fixed 1mo`, `after-done 7d`); see `arch/data-model.md`,
-"Recurrence". Milestone files use the same header syntax, with
+(`fixed 1mo`, `after-done 7d`), with `repeat_anchor:` and
+`repeat_of:` bookkeeping headers on recurring tasks and their
+successors; see `arch/data-model.md`, "Recurrence". Milestone files use the same header syntax, with
 `project:` naming the owning project. `visibility: client` is
 written only when non-default, exactly as on tasks.
 

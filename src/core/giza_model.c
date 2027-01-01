@@ -521,6 +521,8 @@ void giza_task_free(giza_task_t *task) {
     free(task->resume_note);
     free(task->assignee);
     free(task->milestone_id);
+    free(task->repeat_anchor);
+    free(task->repeat_of);
     free(task->created_at);
     free(task->updated_at);
     free(task->completed_at);

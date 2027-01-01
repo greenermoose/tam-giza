@@ -110,6 +110,8 @@ static void test_task_roundtrip_and_unknown_fields(void) {
         "assignee: alex\n"
         "milestone: m-202701-001\n"
         "repeat: fixed 1mo\n"
+        "repeat_anchor: 2026-12-31\n"
+        "repeat_of: t-20261229-0007\n"
         "visibility: client\n"
         "billable: true\n"
         "created_at: 2026-12-30T14:10:00Z\n"
@@ -150,6 +152,8 @@ static void test_task_roundtrip_and_unknown_fields(void) {
     CHECK(task.repeat.mode == GIZA_REPEAT_FIXED);
     CHECK(task.repeat.count == 1);
     CHECK(task.repeat.unit == 'm');
+    CHECK_EQ_STR(task.repeat_anchor, "2026-12-31");
+    CHECK_EQ_STR(task.repeat_of, "t-20261229-0007");
     CHECK(task.visibility == GIZA_VISIBILITY_CLIENT);
     CHECK(task.billable);
     CHECK(task.unknown_fields.len == 2);
@@ -165,12 +169,16 @@ static void test_task_roundtrip_and_unknown_fields(void) {
 
     CHECK(giza_format_task(&task, &formatted, &formatted_len) == GIZA_OK);
     CHECK(strstr(formatted, "repeat: fixed 1mo\n") != NULL);
+    CHECK(strstr(formatted, "repeat_anchor: 2026-12-31\n") != NULL);
+    CHECK(strstr(formatted, "repeat_of: t-20261229-0007\n") != NULL);
     giza_task_init(&reloaded);
     CHECK(giza_parse_task(formatted, formatted_len, &reloaded, &perr) == GIZA_OK);
 
     CHECK(reloaded.repeat.mode == GIZA_REPEAT_FIXED);
     CHECK(reloaded.repeat.count == 1);
     CHECK(reloaded.repeat.unit == 'm');
+    CHECK_EQ_STR(reloaded.repeat_anchor, "2026-12-31");
+    CHECK_EQ_STR(reloaded.repeat_of, "t-20261229-0007");
     CHECK(reloaded.state == GIZA_TASK_DONE);
     CHECK_EQ_STR(reloaded.completed_at, "2026-12-30T18:00:00Z");
     CHECK(reloaded.unknown_fields.len == 2);
@@ -642,6 +650,30 @@ static void test_repeat_rule_parsing(void) {
         CHECK(giza_parse_task(raw, strlen(raw), &task, &perr)
               == GIZA_ERR_PARSE);
         giza_task_free(&task);
+    }
+
+    /* Invalid repeat_anchor / repeat_of headers are parse errors too. */
+    {
+        const char *raws[] = {
+            "format: 1\nid: t-x\ntitle: X\nstate: next\n"
+            "repeat: fixed 1mo\nrepeat_anchor: 2027-02-30\n"
+            "created_at: 2026-12-30T00:00:00Z\n"
+            "updated_at: 2026-12-30T00:00:00Z\n---\n",
+            "format: 1\nid: t-x\ntitle: X\nstate: next\n"
+            "repeat: fixed 1mo\nrepeat_of: not an id!\n"
+            "created_at: 2026-12-30T00:00:00Z\n"
+            "updated_at: 2026-12-30T00:00:00Z\n---\n",
+        };
+
+        for (size_t i = 0; i < sizeof raws / sizeof raws[0]; i++) {
+            giza_task_t task;
+            giza_parse_err_t perr;
+
+            giza_task_init(&task);
+            CHECK(giza_parse_task(raws[i], strlen(raws[i]), &task, &perr)
+                  == GIZA_ERR_PARSE);
+            giza_task_free(&task);
+        }
     }
 }
 
