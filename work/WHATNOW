@@ -3,49 +3,46 @@ WHATNOW
 What tam-giza is doing now and what comes next. Read this first;
 revise it at the end of every session (work/README-work).
 
-Updated: 2026-12-31, with W7
+Updated: 2027-01-01, with W8
 
 STATE
 
-  Version 0.1.3 on dev. PH02 0.1.2 is implemented and awaits Fred's
-  trial: --tui on libtam-tui (src/tui/giza_tui.{h,c}) with Inbox,
-  Today, Next, Waiting, Projects, Stale and Search tabs, task
-  detail/notes, capture, clarify/refile prompts, state transitions,
-  resume notes, $EDITOR body editing, WIP warnings and conflict
-  prompts; --binds prints the key table. Keys documented in
-  keys/keybindings.md. Trial dataset expanded in
-  playpen/sample-workspace. make test and make sanitize pass,
-  including the new headless tests/test_tui.c (207 checks); a
-  `script` PTY smoke opened the Waiting detail on a real terminal.
-  Also fixed in passing: conflict-copy sidecars no longer break
-  the next workspace load (src/core/giza_store.c, regression test
-  in tests/test_core.c). See W6 and plans/P06-tui.md.
-  W7 keeps edits on conflict-copy failure, makes each copy unique
-  and checks editor success before saving. Try the 0.1.3 build.
+  Version 0.2.0 on dev (installed to ~/.local/bin/tam-giza).
+  PH02 (0.1.0-0.1.3) is Done: Fred accepted 0.1.3 on 2027-01-01,
+  closing P02 and P06.
+  PH03 0.2.0 (--gui on tam-atom) is implemented and awaits Fred's
+  trial: shared presenter/action layer in src/ui/giza_presenter.{h,c},
+  window front end in src/gui/giza_gui.{h,c} with header, 7 tabs,
+  atom_rows list/detail toggle, find bar, status line, guide/commands
+  modals, capture/clarify/resume/body modals, conflict prompt with
+  unique sidecars, tam-keys reload, and zero-poll tam_watch external
+  change detection. --tui and --gui --binds match byte-for-byte.
+  make test and make sanitize pass: core (8 groups), query, test_tui
+  (207 checks), test_gui (83 checks), test_cli.lua, and headless.sh
+  on tam-pane (0 idle wakeups). See W8 and plans/P03-window-mode.md.
 
 NEXT
 
-  1. Fred tries `tam-giza --tui` on a copy of the trial dataset
-     (cp -r playpen/sample-workspace /tmp/ws, then
-     tam-giza -w /tmp/ws --tui) and accepts 0.1.2: capture,
-     clarify from Inbox, edit from Today, complete a blocker,
-     external edit shows the conflict prompt, restore from a
-     fresh copy. On acceptance, flip P06/P02/ROADMAP 0.1.2 from
-     implemented to Done in the same commit.
-  2. Implement PH03 0.2.0 per plans/P03-window-mode.md: --gui on
-     tam-atom sharing core, actions and keys with --tui, plus
-     live external-change reload.
+  1. Fred tries `tam-giza --gui` on a copy of the trial dataset
+     (cp -r playpen/sample-workspace /tmp/giza-trial, then
+     tam-giza -w /tmp/giza-trial --gui): switch tabs by keys and
+     mouse, capture, clarify, edit resume note and body modal, edit
+     a task file externally for live reload, edit externally while
+     saving for the conflict prompt, and confirm --tui parity.
+  2. Implement PH03 0.2.1 (cross-mode parity and craft) per
+     plans/P03-window-mode.md.
 
 WAITING FOR FRED
 
-  Fred to try the development 0.1.3 --tui (and, folded into the same
-  sitting, the 0.1.1 CLI) on the trial dataset and accept 0.1.2.
+  Fred to try the installed 0.2.0 --gui build on the trial dataset
+  and accept 0.2.0.
 
 WATCH OUT
 
   No external libraries beyond C17, libtam (with libtam-tui), and
   tam-atom, all linked statically. Scripts and CLI tests use Lua
   5.5, never Python. Inclusion in a Tamlinux candidate takes
-  Fred's "Include"; --tui is interactive and needs his approval to
-  ship. Conflict sidecars (<id>.conflict-<unique>.md) are skipped by
-  the loader on purpose; do not "fix" that as a duplicate ID.
+  Fred's "Include"; interactive modes need his approval to ship.
+  Conflict sidecars (<id>.conflict-<unique>.md) are skipped by the
+  loader and by the GUI watch snapshot on purpose; do not treat
+  them as duplicate IDs.

@@ -3,7 +3,7 @@
 The [Tamlinux keybinding standard](https://github.com/greenermoose/tam-idol/blob/dev/keys/keybindings.md)
 defines the shared keys. The action context is `tam-giza.default`.
 Run `tam-giza --binds` to print the effective bindings. The same
-keys will work in the `--gui` window (PH03).
+keys work in both `--tui` and `--gui` (verified byte-for-byte).
 
 ## Views and movement
 
@@ -33,7 +33,7 @@ Search.
 | `d` | Mark done (reports anything unblocked) |
 | `x` | Cancel the task, after asking |
 | `r` | Edit the one-line resume note |
-| `Shift+B` | Edit the body in `$EDITOR` (or `$VISUAL`) |
+| `Shift+B` | Edit the body in `$EDITOR` (`--tui`) or modal editor (`--gui`) |
 | `Shift+R` | Reload the workspace from disk, discarding unsaved edits |
 
 In the clarify prompts, Enter keeps the seeded value, a blank

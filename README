@@ -7,9 +7,10 @@ tam-atom, all linked in statically.
 
 Follows the tam-idol 1.17.1 standard.
 
-Version 0.1.3 provides the C17 core data model, plain-text storage,
+Version 0.2.0 provides the C17 core data model, plain-text storage,
 atomic writes, conflict detection, the pure query engine, the
-non-interactive CLI, and the `--tui` text mode on libtam-tui:
+non-interactive CLI, the `--tui` text mode on libtam-tui, and the
+`--gui` window mode on tam-atom:
 
   tam-giza init                 create a workspace
   tam-giza add <title>          capture a task
@@ -22,8 +23,9 @@ non-interactive CLI, and the `--tui` text mode on libtam-tui:
 
 Global options: -w/--workspace <dir>, --today <YYYY-MM-DD>, -h/--help,
 -V/--version. Most list commands also accept --tsv for scripts.
-`tam-giza --tui` opens the text mode; `tam-giza --binds` prints its
-keys (the same table as keys/keybindings.md).
+`tam-giza --tui` opens the text mode; `tam-giza --gui` opens the
+window mode on tam-pane; `tam-giza --binds` prints the shared keys
+(the same table as keys/keybindings.md).
 
 
 WHY
@@ -73,8 +75,8 @@ BUILDING
     make uninstall    remove what make install installed
     make clean        remove build output
 
-  Needs a C17 compiler, Make, static libtam, and static libtam-tui
-  (tam-atom joins in PH03 for --gui).
+  Needs a C17 compiler, Make, static libtam, static libtam-tui, and
+  static tam-atom.
 
 
 WHERE THINGS ARE

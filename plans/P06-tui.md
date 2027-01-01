@@ -1,6 +1,7 @@
 # P06: Text mode (--tui) (0.1.2)
 
-- **Status:** implemented (2026-12-31; awaiting Fred's trial for\n  acceptance)
+- **Status:** done (implemented 2026-12-31; accepted by Fred via
+  0.1.3 on 2027-01-01)
 - **Phase:** PH02 (supporting plan for [P02-core-and-tui.md](P02-core-and-tui.md), milestone `0.1.2`)
 
 ## Goal

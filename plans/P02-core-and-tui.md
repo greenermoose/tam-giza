@@ -1,6 +1,7 @@
 # P02: Core and text mode
 
-- **Status:** in progress (0.1.0 done 2026-12-30, 0.1.1 done 2026-12-31;\n  0.1.2 implemented 2026-12-31, awaiting Fred's trial; see P06)
+- **Status:** done (0.1.0 done 2026-12-30, 0.1.1 done 2026-12-31,
+  0.1.2/0.1.3 accepted by Fred 2027-01-01; see P06)
 - **Phase:** PH02
 
 ## Goal

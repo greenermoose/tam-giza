@@ -1,6 +1,7 @@
 # P03: Window mode
 
-- **Status:** not started (waits for PH02 / 0.1.2)
+- **Status:** in progress (0.2.0 implemented 2027-01-01, awaiting
+  Fred's trial; PH02 accepted 2027-01-01)
 - **Phase:** PH03
 
 ## Goal
@@ -51,6 +52,23 @@ exact `src/core/` model, views, actions, and keybindings as `--tui`.
 - Front-end drift: any logic that decides task readiness, WIP warnings,
   or date filtering belongs in `src/core/`, never duplicated in
   `src/gui/`.
+
+- **0.2.0 implementation choices (2027-01-01):**
+  - Shared presenter/action layer in `src/ui/giza_presenter.{h,c}`
+    keeps tabs, key actions, `--binds`, row columns/roles, detail
+    lines, WIP warnings, and clarify/edit validation identical between
+    `--tui` and `--gui`.
+  - List and detail toggle in place (`Enter`/`Tab` opens detail,
+    `Escape`/`Shift+Tab` returns), matching `--tui`.
+  - Body editing (`Shift+B`) opens an in-window `atom_text_view_add`
+    modal with Save/Cancel and conflict protection (no `$EDITOR`
+    suspend in `--gui`).
+  - Live external-change detection uses `tam_watch` directory watches
+    with a 200 ms one-shot debounce (zero wakeups while idle; 500 ms
+    fallback timer only when `tam_watch_add_dir` fails).
+  - Offscreen tests (`tests/test_gui.c`, 83 checks) and headless
+    compositor check (`tests/headless.sh`, 0 idle wakeups) pass under
+    `make test` and `make sanitize`.
 
 ## Open points
 

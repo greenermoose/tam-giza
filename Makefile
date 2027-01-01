@@ -1,6 +1,7 @@
 # tam-giza: pure C17 project management for Tamlinux.
 # Links only the installed C system libraries, libtam (static
-# libtam.a) and libtam-tui for the text mode.
+# libtam.a), libtam-tui for the text mode, and tam-atom for the
+# window mode.
 #
 #   make            build build/tam-giza
 #   make test       unit tests
@@ -57,23 +58,44 @@ LIBTAM_TUI_LIBS := $(shell $(PKG_CONFIG) --libs libtam-tui 2>/dev/null)
 # Relink when an installed static library changes.
 LIBTAM_ARCHIVES := $(shell $(PKG_CONFIG) --variable=archives libtam)
 LIBTAM_TUI_ARCHIVES := $(shell $(PKG_CONFIG) --variable=archives libtam-tui 2>/dev/null)
+TAM_ATOM_MIN = 0.6.36
+TAM_ATOM_OK := $(shell $(PKG_CONFIG) --atleast-version=$(TAM_ATOM_MIN) tam-atom 2>/dev/null && echo yes)
+ifeq ($(TAM_ATOM_OK),)
+$(error tam-giza needs tam-atom $(TAM_ATOM_MIN) or later; install it, or add its pkg-config directory to PKG_CONFIG_PATH)
 endif
+TAM_ATOM_PREFIX := $(shell $(PKG_CONFIG) --variable=prefix tam-atom 2>/dev/null)
+TAM_ATOM_ROWS_OK := $(shell test -f $(TAM_ATOM_PREFIX)/include/atom/rows.h && echo yes)
+ifeq ($(TAM_ATOM_ROWS_OK),)
+$(error tam-giza needs tam-atom with atom/rows.h under $(TAM_ATOM_PREFIX))
+endif
+TAM_ATOM_CFLAGS := $(shell $(PKG_CONFIG) --cflags tam-atom 2>/dev/null)
+TAM_ATOM_LIBS := $(shell $(PKG_CONFIG) --libs tam-atom 2>/dev/null)
+TAM_ATOM_ARCHIVES := $(shell $(PKG_CONFIG) --variable=libdir tam-atom 2>/dev/null)/libatom.a
+endif
+
+TAM_PANE ?= ../tam-pane/build/tam-pane
 
 CFLAGS ?= -O2 -g
 override CFLAGS += -std=c17 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wvla \
 	-D_GNU_SOURCE -D_POSIX_C_SOURCE=200809L -D_FILE_OFFSET_BITS=64 \
 	-DTAM_GIZA_VERSION='"$(VERSION)"' \
-	-Isrc/core -Isrc/tui $(LIBTAM_CFLAGS) $(LIBTAM_TUI_CFLAGS) -ffile-prefix-map=$(CURDIR)=. -MMD -MP
+	-Isrc/core -Isrc/ui -Isrc/tui -Isrc/gui \
+	$(LIBTAM_CFLAGS) $(LIBTAM_TUI_CFLAGS) $(TAM_ATOM_CFLAGS) \
+	-ffile-prefix-map=$(CURDIR)=. -MMD -MP
 
 CORE_SRCS = src/core/giza_model.c src/core/giza_format.c src/core/giza_store.c \
 	src/core/giza_query.c
 CORE_OBJS = $(patsubst src/%.c,$(B)/%.o,$(CORE_SRCS))
+UI_SRCS = src/ui/giza_presenter.c
+UI_OBJS = $(patsubst src/%.c,$(B)/%.o,$(UI_SRCS))
 CLI_SRCS = src/cli.c
 CLI_OBJS = $(patsubst src/%.c,$(B)/%.o,$(CLI_SRCS))
 TUI_SRCS = src/tui/giza_tui.c
 TUI_OBJS = $(patsubst src/%.c,$(B)/%.o,$(TUI_SRCS))
+GUI_SRCS = src/gui/giza_gui.c
+GUI_OBJS = $(patsubst src/%.c,$(B)/%.o,$(GUI_SRCS))
 MAIN_OBJ = $(B)/main.o
-TEST_NAMES = test_core test_query test_tui
+TEST_NAMES = test_core test_query test_tui test_gui
 TEST_BINS = $(addprefix $(B)/tests/,$(TEST_NAMES))
 LIBS = $(LIBTAM_LIBS)
 
@@ -85,22 +107,26 @@ all:
 _all:
 	+@$(RUN_STAGE) "Build tam-giza" $(MAKE) $(PAR) --no-print-directory $(B)/tam-giza
 
-$(MAIN_OBJ) $(CLI_OBJS) $(TUI_OBJS): VERSION
+$(MAIN_OBJ) $(CLI_OBJS) $(TUI_OBJS) $(GUI_OBJS): VERSION
 
 $(B)/%.o: src/%.c Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-$(B)/tam-giza: $(MAIN_OBJ) $(CORE_OBJS) $(CLI_OBJS) $(TUI_OBJS) $(LIBTAM_ARCHIVES) $(LIBTAM_TUI_ARCHIVES)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(MAIN_OBJ) $(CORE_OBJS) $(CLI_OBJS) $(TUI_OBJS) $(LIBTAM_TUI_LIBS) $(LIBS)
+$(B)/tam-giza: $(MAIN_OBJ) $(CORE_OBJS) $(UI_OBJS) $(CLI_OBJS) $(TUI_OBJS) $(GUI_OBJS) $(LIBTAM_ARCHIVES) $(LIBTAM_TUI_ARCHIVES) $(TAM_ATOM_ARCHIVES)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(MAIN_OBJ) $(CORE_OBJS) $(UI_OBJS) $(CLI_OBJS) $(TUI_OBJS) $(GUI_OBJS) $(TAM_ATOM_LIBS) $(LIBTAM_TUI_LIBS) $(LIBS)
 
 $(B)/tests/%: tests/%.c $(CORE_OBJS) $(LIBTAM_ARCHIVES)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(CORE_OBJS) $(LIBS)
 
-$(B)/tests/test_tui: tests/test_tui.c $(CORE_OBJS) $(TUI_OBJS) $(LIBTAM_ARCHIVES) $(LIBTAM_TUI_ARCHIVES)
+$(B)/tests/test_tui: tests/test_tui.c $(CORE_OBJS) $(UI_OBJS) $(TUI_OBJS) $(LIBTAM_ARCHIVES) $(LIBTAM_TUI_ARCHIVES)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(CORE_OBJS) $(TUI_OBJS) $(LIBTAM_TUI_LIBS) $(LIBS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(CORE_OBJS) $(UI_OBJS) $(TUI_OBJS) $(LIBTAM_TUI_LIBS) $(LIBS)
+
+$(B)/tests/test_gui: tests/test_gui.c $(CORE_OBJS) $(UI_OBJS) $(GUI_OBJS) $(LIBTAM_ARCHIVES) $(LIBTAM_TUI_ARCHIVES) $(TAM_ATOM_ARCHIVES)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(CORE_OBJS) $(UI_OBJS) $(GUI_OBJS) $(TAM_ATOM_LIBS) $(LIBTAM_TUI_LIBS) $(LIBS)
 
 check:
 	+@$(RUN_SESSION) "tam-giza: check" $(MAKE) --no-print-directory _check
@@ -109,6 +135,7 @@ _check:
 	+@$(RUN_STAGE) "Build tam-giza and tests" $(MAKE) $(PAR) --no-print-directory $(B)/tam-giza $(TEST_BINS)
 	@$(RUN_EACH) "Unit tests" $(TEST_BINS)
 	@$(RUN_STAGE) "CLI tests" $(LUA) tests/test_cli.lua $(B)/tam-giza
+	@$(RUN_STAGE) "Headless check" sh tests/headless.sh $(B)/tam-giza $(TAM_PANE)
 
 test:
 	+@$(RUN_SESSION) "tam-giza: test" $(MAKE) --no-print-directory _check
@@ -142,4 +169,4 @@ clean:
 _clean:
 	@$(RUN_STAGE) "Remove build output" rm -rf build
 
--include $(MAIN_OBJ:.o=.d) $(CORE_OBJS:.o=.d) $(CLI_OBJS:.o=.d) $(TUI_OBJS:.o=.d)
+-include $(MAIN_OBJ:.o=.d) $(CORE_OBJS:.o=.d) $(UI_OBJS:.o=.d) $(CLI_OBJS:.o=.d) $(TUI_OBJS:.o=.d) $(GUI_OBJS:.o=.d)

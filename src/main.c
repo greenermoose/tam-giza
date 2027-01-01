@@ -3,7 +3,7 @@
 #include "cli.h"
 
 #ifndef TAM_GIZA_VERSION
-#define TAM_GIZA_VERSION "0.1.2"
+#define TAM_GIZA_VERSION "0.2.0"
 #endif
 
 int main(int argc, char **argv) {

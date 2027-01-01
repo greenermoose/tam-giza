@@ -19,22 +19,18 @@
 
 #include "giza_format.h"
 #include "giza_model.h"
+#include "giza_presenter.h"
 #include "giza_query.h"
 #include "giza_store.h"
 #include "giza_tui.h"
 
 #ifndef TAM_GIZA_VERSION
-#define TAM_GIZA_VERSION "0.1.2"
+#define TAM_GIZA_VERSION "0.2.0"
 #endif
 
-#define TAB_COUNT 7
-
-/* Tab order; index 4 is the project list, the rest map directly to
- * giza_view_t values. */
-static const char *const TAB_NAMES[TAB_COUNT] = {
-    "Inbox", "Today", "Next", "Waiting", "Projects", "Stale", "Search"
-};
-enum { TAB_PROJECTS = 4 };
+#define TAB_COUNT    GIZA_TAB_COUNT
+#define TAB_NAMES    GIZA_TAB_NAMES
+#define TAB_PROJECTS GIZA_TAB_PROJECTS
 
 typedef enum {
     PROMPT_NONE = 0,
@@ -57,20 +53,6 @@ typedef enum {
     CONFIRM_CANCEL_TASK,
     CONFIRM_CONFLICT
 } confirm_kind_t;
-
-/* Clarify/edit prompt sequence, seeded from the task; freed when
- * the sequence applies or is abandoned. */
-typedef struct {
-    char *state;
-    char *project;
-    char *priority;
-    char *scheduled;
-    char *due;
-    char *wait_until;
-    char *waiting_on;
-    char *resume;
-    char *tags;
-} edit_fields_t;
 
 struct giza_tui_app {
     char              *ws_path;
@@ -95,38 +77,13 @@ struct giza_tui_app {
     prompt_kind_t      prompt;
     confirm_kind_t     confirm;
     char              *pending_id;     /* task the prompt/confirm is about */
-    edit_fields_t      edit;
+    giza_ui_edit_fields_t edit;
 
     /* Detail view lines, rebuilt when the shown task changes. */
-    char             **lines;
-    int               *line_roles;
-    size_t             lines_len;
+    giza_ui_detail_lines_t detail_lines;
 
     /* Row scratch, valid until the next row call. */
     char               cellbuf[6][192];
-};
-
-/* tam-giza's own keys. The shared app keys use the standard action
- * ids (guidance, execute, quit, cancel, pause) as tam-view does,
- * so user key files and --binds agree with the standard Ctrl map;
- * the list keys (movement, Enter, Ctrl+F, Tab, Alt+1..) come from
- * tam_tui_actions_add_list. Every string must outlive the actions. */
-static const tam_tui_action_t app_actions[] = {
-    {"guidance", "Guide", {"g", "Ctrl+G"}, TAM_TUI_HINT},
-    {"quit", "Quit", {"q", "Ctrl+Q"}, TAM_TUI_HINT},
-    {"execute", "Commands", {"Ctrl+E"}, TAM_TUI_HINT},
-    {"cancel", "Cancel", {"Escape"}, 0},
-    {"pause", "Pause", {"Ctrl+P"}, 0},
-};
-
-static const tam_tui_action_t own_actions[] = {
-    {"new", "New task", {"Ctrl+N"}, TAM_TUI_HINT | TAM_TUI_MENU},
-    {"edit", "Clarify / edit", {"e"}, TAM_TUI_HINT | TAM_TUI_MENU},
-    {"done", "Mark done", {"d"}, TAM_TUI_HINT | TAM_TUI_MENU},
-    {"cancel-task", "Cancel task", {"x"}, TAM_TUI_MENU},
-    {"resume-note", "Resume note", {"r"}, TAM_TUI_MENU},
-    {"edit-body", "Edit body in $EDITOR", {"B"}, TAM_TUI_MENU},
-    {"reload", "Reload workspace", {"R"}, TAM_TUI_MENU},
 };
 
 static const tam_tui_column_t task_columns[] = {
@@ -159,88 +116,33 @@ static char *xstrdup(const char *s)
     return s != NULL ? strdup(s) : NULL;
 }
 
-static char *xstrndup(const char *s, size_t n)
+static int tui_role_of(giza_ui_role_t role)
 {
-    char *copy = malloc(n + 1);
-    if (copy == NULL) return NULL;
-    memcpy(copy, s, n);
-    copy[n] = '\0';
-    return copy;
-}
-
-static void edit_fields_free(edit_fields_t *f)
-{
-    free(f->state);
-    free(f->project);
-    free(f->priority);
-    free(f->scheduled);
-    free(f->due);
-    free(f->wait_until);
-    free(f->waiting_on);
-    free(f->resume);
-    free(f->tags);
-    memset(f, 0, sizeof(*f));
-}
-
-static int write_binds(void *ctx, const char *bytes, size_t len)
-{
-    return fwrite(bytes, 1, len, (FILE *)ctx) == len ? 0 : -1;
-}
-
-/* The actions in effect, or NULL when even the quit key cannot be
- * built (mirrors tam-view's view_actions). errbuf carries the first
- * key-file problem, if any. */
-static tam_tui_actions_t *build_actions(char *errbuf, size_t errcap)
-{
-    tam_tui_actions_t *actions = tam_tui_actions_new("tam-giza");
-    if (actions == NULL) return NULL;
-    if (tam_tui_actions_add(actions, "default", app_actions,
-                           sizeof(app_actions) / sizeof(app_actions[0])) < 0 ||
-        tam_tui_actions_add_list(actions, "default") < 0 ||
-        tam_tui_actions_add(actions, "default", own_actions,
-                            sizeof(own_actions) / sizeof(own_actions[0])) < 0) {
-        tam_tui_actions_free(actions);
-        return NULL;
+    switch (role) {
+    case GIZA_UI_ROLE_TITLE:   return TAM_TUI_ROLE_TITLE;
+    case GIZA_UI_ROLE_DIM:     return TAM_TUI_ROLE_DIM;
+    case GIZA_UI_ROLE_ACCENT:  return TAM_TUI_ROLE_ACCENT;
+    case GIZA_UI_ROLE_WARNING: return TAM_TUI_ROLE_WARNING;
+    default:                   return 0;
     }
-    if (tam_tui_actions_load(actions, true, NULL, errbuf, errcap) < 0) {
-        char key[64];
-        if (!tam_tui_actions_key(actions, "default", "quit",
-                                 key, sizeof(key))) {
-            tam_tui_actions_free(actions);
-            return NULL;
-        }
-    }
-    return actions;
 }
 
 int giza_tui_print_binds(FILE *out)
 {
-    char err[256] = "";
-    tam_tui_actions_t *actions = build_actions(err, sizeof(err));
-    if (err[0] != '\0')
-        fprintf(stderr, "tam-giza: %s\n", err);
-    if (actions == NULL) return 1;
-    int rc = tam_tui_actions_binds(actions, write_binds, out);
-    tam_tui_actions_free(actions);
-    return rc == 0 ? 0 : 1;
+    return giza_ui_print_binds(out);
 }
 
 static void refresh(giza_tui_app_t *app);
 
 static void detail_lines_free(giza_tui_app_t *app)
 {
-    for (size_t i = 0; i < app->lines_len; i++) free(app->lines[i]);
-    free(app->lines);
-    free(app->line_roles);
-    app->lines = NULL;
-    app->line_roles = NULL;
-    app->lines_len = 0;
+    giza_ui_detail_free(&app->detail_lines);
     memset(&app->view, 0, sizeof(app->view));
 }
 
 static void edit_abandon(giza_tui_app_t *app)
 {
-    edit_fields_free(&app->edit);
+    giza_ui_edit_free(&app->edit);
     /* A pending conflict owns pending_id now; its answer frees it. */
     if (app->confirm == CONFIRM_NONE) {
         free(app->pending_id);
@@ -314,7 +216,7 @@ giza_tui_app_t *giza_tui_app_open(const char *workspace, const char *today,
         free(app);
         return NULL;
     }
-    app->actions = build_actions(keyerr, sizeof(keyerr));
+    app->actions = giza_ui_build_actions(keyerr, sizeof(keyerr));
     if (app->actions == NULL) {
         if (errbuf != NULL && errcap > 0)
             snprintf(errbuf, errcap, "cannot build key bindings");
@@ -401,19 +303,14 @@ static void refresh(giza_tui_app_t *app)
             set_message(app, "query failed");
         tam_tui_list_set(&app->list, app->projects.len, SIZE_MAX);
     } else {
-        static const giza_view_t view_of_tab[TAB_COUNT] = {
-            GIZA_VIEW_INBOX, GIZA_VIEW_TODAY, GIZA_VIEW_NEXT,
-            GIZA_VIEW_WAITING, GIZA_VIEW_INBOX /* projects: unused */,
-            GIZA_VIEW_STALE, GIZA_VIEW_SEARCH
-        };
         giza_query_filter_t filter;
         memset(&filter, 0, sizeof(filter));
         filter.today = app->today;
         filter.project_ref = app->project_filter;
-        filter.search = app->tab == 6 ? app->search_text : NULL;
+        filter.search = app->tab == GIZA_TAB_SEARCH ? app->search_text : NULL;
         filter.stale_days = -1;
-        if (giza_query_tasks(&app->ws, view_of_tab[app->tab], &filter,
-                             &app->rows) != GIZA_OK) {
+        if (giza_query_tasks(&app->ws, giza_ui_view_for_tab(app->tab),
+                             &filter, &app->rows) != GIZA_OK) {
             set_message(app, "query failed");
         }
         if (want != NULL) {
@@ -463,37 +360,7 @@ static bool reload_workspace(giza_tui_app_t *app)
     return true;
 }
 
-/* Advisory WIP warning text when over the limit, else NULL.
- * The returned buffer is app-owned scratch. */
-static const char *wip_warning(giza_tui_app_t *app,
-                               const giza_project_t *project)
-{
-    static char buf[160];
-    giza_wip_status_t wip = giza_query_wip(&app->ws);
-    const char *who = "overall";
-
-    if (project != NULL) {
-        size_t doing = 0;
-        int limit = project->wip_limit >= 0 ? project->wip_limit
-                                            : app->ws.default_wip_limit;
-        for (size_t i = 0; i < app->ws.tasks_len; i++) {
-            const giza_task_t *task = &app->ws.tasks[i];
-            if (task->state == GIZA_TASK_DOING &&
-                task->project_id != NULL &&
-                strcmp(task->project_id, project->id) == 0)
-                doing++;
-        }
-        wip.count = doing;
-        wip.limit = limit;
-        wip.exceeded = limit > 0 && doing > (size_t)limit;
-        who = project->slug != NULL ? project->slug : project->id;
-        if (who == NULL) who = "overall";
-    }
-    if (!wip.exceeded) return NULL;
-    snprintf(buf, sizeof(buf), "Warning: %s WIP limit %d exceeded (%zu doing)",
-             who, wip.limit, wip.count);
-    return buf;
-}
+/* Advisory WIP warning text moved to giza_presenter.c. */
 
 /* Save one task. On conflict, asks (yes = save a conflict copy and
  * reload, no = keep the local edits and warn). Returns 0 saved,
@@ -523,11 +390,10 @@ static int save_task(giza_tui_app_t *app, tam_tui_t *tui, giza_task_t *task)
 static void saved(giza_tui_app_t *app, const char *done_msg,
                   const giza_project_t *project)
 {
-    const char *wip = wip_warning(app, project);
     char warn[160] = "";
-    if (wip != NULL) snprintf(warn, sizeof(warn), "%s", wip);
+    bool has_warn = giza_ui_wip_warning(&app->ws, project, warn, sizeof(warn));
     refresh(app);
-    if (warn[0] != '\0')
+    if (has_warn)
         set_message(app, "%s. %s", done_msg, warn);
     else
         set_message(app, "%s", done_msg);
@@ -544,20 +410,15 @@ static int open_prompt(tam_tui_t *tui, const char *label,
 
 static giza_project_t *task_project(giza_tui_app_t *app, giza_task_t *task)
 {
-    if (task->project_id == NULL) return NULL;
-    return giza_workspace_find_project(&app->ws, task->project_id);
+    return giza_ui_task_project(&app->ws, task);
 }
 
 static bool editable(giza_tui_app_t *app, giza_task_t *task,
                      const char *what)
 {
-    if (task == NULL) {
-        set_message(app, "no task selected");
-        return false;
-    }
-    if (task->read_only || task->format_version > GIZA_FORMAT_VERSION) {
-        set_message(app, "%s: %s uses a newer format; read-only",
-                    what, task->id);
+    char err[256];
+    if (!giza_ui_task_editable(task, what, err, sizeof(err))) {
+        set_message(app, "%s", err);
         return false;
     }
     return true;
@@ -657,54 +518,16 @@ static void finish_resume(giza_tui_app_t *app, tam_tui_t *tui,
     }
 }
 
-/* Tags prompt initial: "alpha, beta" or "". Caller frees. */
-static char *join_tags(const giza_task_t *task)
-{
-    size_t total = 1;
-    char *joined;
-    size_t pos = 0;
-
-    for (size_t i = 0; i < task->tags.len; i++)
-        total += strlen(task->tags.items[i]) + 2;
-    joined = malloc(total);
-    if (joined == NULL) return NULL;
-    joined[0] = '\0';
-    for (size_t i = 0; i < task->tags.len; i++) {
-        int n = snprintf(joined + pos, total - pos, "%s%s",
-                         i > 0 ? ", " : "", task->tags.items[i]);
-        if (n > 0) pos += (size_t)n;
-    }
-    return joined;
-}
-
 static void start_edit(giza_tui_app_t *app, tam_tui_t *tui)
 {
     giza_task_t *task = selected_task(app);
-    giza_project_t *project;
-    const char *slug = "";
 
     if (!editable(app, task, "edit")) return;
-    edit_fields_free(&app->edit);
-    project = task_project(app, task);
-    if (project != NULL && project->slug != NULL) slug = project->slug;
-    else if (task->project_id != NULL) slug = task->project_id;
-
-    app->edit.state = xstrdup(giza_task_state_to_str(task->state));
-    app->edit.project = xstrdup(slug);
-    app->edit.priority = xstrdup(giza_priority_to_str(task->priority));
-    app->edit.scheduled = xstrdup(task->scheduled);
-    app->edit.due = xstrdup(task->due);
-    app->edit.wait_until = xstrdup(task->wait_until);
-    app->edit.waiting_on = xstrdup(task->waiting_on);
-    app->edit.resume = xstrdup(task->resume_note);
-    app->edit.tags = join_tags(task);
-    if (app->edit.state == NULL || app->edit.project == NULL ||
-        app->edit.priority == NULL) {
-        edit_fields_free(&app->edit);
+    giza_ui_edit_free(&app->edit);
+    if (!giza_ui_edit_seed(&app->ws, task, &app->edit)) {
         set_message(app, "edit failed: out of memory");
         return;
     }
-    /* Optional fields may stay NULL; prompts then start blank. */
     free(app->pending_id);
     app->pending_id = xstrdup(task->id);
     app->prompt = PROMPT_EDIT_STATE;
@@ -724,90 +547,14 @@ static void apply_edit(giza_tui_app_t *app, tam_tui_t *tui)
 {
     giza_task_t *task = app->pending_id != NULL
         ? giza_workspace_find_task(&app->ws, app->pending_id) : NULL;
-    edit_fields_t *f = &app->edit;
-    giza_task_state_t state;
-    giza_priority_t priority;
-    const giza_project_t *project = NULL;
-    giza_str_list_t tags;
-    char now[21];
+    char err[256];
     char done[256];
     giza_project_t *own_project;
 
-    if (task == NULL) {
-        set_message(app, "edit failed: task not found");
+    if (!giza_ui_apply_edit(&app->ws, task, &app->edit, err, sizeof(err))) {
+        set_message(app, "%s", err);
         return;
     }
-    /* Validate everything before touching the task. */
-    if (!giza_task_state_from_str(f->state != NULL ? f->state : "", &state)) {
-        set_message(app, "edit failed: invalid state '%s'",
-                    f->state != NULL ? f->state : "");
-        return;
-    }
-    if (f->project != NULL && f->project[0] != '\0') {
-        project = giza_workspace_resolve_project_const(&app->ws, f->project);
-        if (project == NULL) {
-            set_message(app, "edit failed: project '%s' not found", f->project);
-            return;
-        }
-    }
-    if (!giza_priority_from_str(f->priority != NULL ? f->priority : "",
-                                &priority)) {
-        set_message(app, "edit failed: invalid priority '%s'",
-                    f->priority != NULL ? f->priority : "");
-        return;
-    }
-    if ((f->scheduled != NULL && f->scheduled[0] != '\0' &&
-         !giza_valid_date(f->scheduled)) ||
-        (f->due != NULL && f->due[0] != '\0' && !giza_valid_date(f->due)) ||
-        (f->wait_until != NULL && f->wait_until[0] != '\0' &&
-         !giza_valid_date(f->wait_until))) {
-        set_message(app, "edit failed: dates must be YYYY-MM-DD");
-        return;
-    }
-    memset(&tags, 0, sizeof(tags));
-    if (f->tags != NULL) {
-        const char *p = f->tags;
-        while (*p != '\0') {
-            const char *comma = strchr(p, ',');
-            const char *end = comma != NULL ? comma : p + strlen(p);
-            while (p < end && (*p == ' ' || *p == '\t')) p++;
-            while (end > p && (end[-1] == ' ' || end[-1] == '\t')) end--;
-            if (end > p &&
-                giza_str_list_push(&tags, p, (size_t)(end - p)) != GIZA_OK) {
-                giza_str_list_free(&tags);
-                set_message(app, "edit failed: out of memory");
-                return;
-            }
-            if (comma == NULL) break;
-            p = comma + 1;
-        }
-    }
-    if (giza_now_utc(now) != GIZA_OK) {
-        giza_str_list_free(&tags);
-        set_message(app, "edit failed: cannot read current time");
-        return;
-    }
-
-    /* Apply. Only out-of-memory can fail from here. */
-    giza_set_str(&task->project_id, project != NULL ? project->id : NULL);
-    task->priority = priority;
-    giza_set_str(&task->scheduled,
-                 f->scheduled != NULL && f->scheduled[0] != '\0'
-                     ? f->scheduled : NULL);
-    giza_set_str(&task->due,
-                 f->due != NULL && f->due[0] != '\0' ? f->due : NULL);
-    giza_set_str(&task->wait_until,
-                 f->wait_until != NULL && f->wait_until[0] != '\0'
-                     ? f->wait_until : NULL);
-    giza_set_str(&task->waiting_on,
-                 f->waiting_on != NULL && f->waiting_on[0] != '\0'
-                     ? f->waiting_on : NULL);
-    giza_set_str(&task->resume_note,
-                 f->resume != NULL && f->resume[0] != '\0' ? f->resume : NULL);
-    giza_str_list_free(&task->tags);
-    task->tags = tags;
-    giza_task_set_state(task, state, now);
-    task->dirty = true;
     own_project = task_project(app, task);
     snprintf(done, sizeof(done), "%s updated", task->id);
     if (save_task(app, tui, task) == 0)
@@ -830,7 +577,7 @@ static bool prompt_or_abandon(giza_tui_app_t *app, tam_tui_t *tui,
 static void edit_advance(giza_tui_app_t *app, tam_tui_t *tui,
                          prompt_kind_t kind)
 {
-    edit_fields_t *f = &app->edit;
+    giza_ui_edit_fields_t *f = &app->edit;
 
     switch (kind) {
     case PROMPT_EDIT_STATE:
@@ -1096,147 +843,18 @@ static void edit_body(giza_tui_app_t *app, tam_tui_t *tui)
     }
 }
 
-static bool detail_push(giza_tui_app_t *app, const char *text, int role)
-{
-    char **lines = realloc(app->lines, (app->lines_len + 1) * sizeof(*lines));
-    int *roles;
-    if (lines == NULL) return false;
-    app->lines = lines;
-    roles = realloc(app->line_roles, (app->lines_len + 1) * sizeof(*roles));
-    if (roles == NULL) return false;
-    app->line_roles = roles;
-    app->lines[app->lines_len] = xstrdup(text != NULL ? text : "");
-    if (app->lines[app->lines_len] == NULL) return false;
-    app->line_roles[app->lines_len] = role;
-    app->lines_len++;
-    return true;
-}
-
-static bool detail_pushf(giza_tui_app_t *app, int role, const char *fmt, ...)
-{
-    char buf[1200];
-    va_list ap;
-    int n;
-
-    va_start(ap, fmt);
-    n = vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    if (n < 0) return false;
-    buf[sizeof(buf) - 1] = '\0';
-    return detail_push(app, buf, role);
-}
-
 /* Build the detail/notes lines for the selected task. */
 static void detail_build(giza_tui_app_t *app)
 {
-    giza_task_t *task = selected_task(app);
-    const giza_project_t *project = app->rows.len > app->list.current
-        ? app->rows.items[app->list.current].project : NULL;
     const giza_task_row_t *row = app->rows.len > app->list.current
         ? &app->rows.items[app->list.current] : NULL;
-    giza_wait_info_t wait;
-    char meta[1200];
-    size_t pos;
 
     detail_lines_free(app);
-    if (task == NULL) { app->detail = false; return; }
-
-    detail_push(app, task->title, TAM_TUI_ROLE_TITLE);
-    detail_pushf(app, TAM_TUI_ROLE_DIM, "%s  state: %s  priority: %s",
-                 task->id, giza_task_state_to_str(task->state),
-                 giza_priority_to_str(task->priority));
-
-    pos = 0;
-    meta[0] = '\0';
-    pos += (size_t)snprintf(meta + pos, sizeof(meta) - pos, "Project: ");
-    if (project != NULL)
-        pos += (size_t)snprintf(meta + pos, sizeof(meta) - pos, "%s (%s)",
-                                project->slug != NULL ? project->slug : "-",
-                                project->name != NULL ? project->name : "-");
-    else
-        pos += (size_t)snprintf(meta + pos, sizeof(meta) - pos, "none");
-    if (task->scheduled != NULL)
-        pos += (size_t)snprintf(meta + pos, sizeof(meta) - pos,
-                                "  Scheduled: %s", task->scheduled);
-    if (task->due != NULL)
-        pos += (size_t)snprintf(meta + pos, sizeof(meta) - pos,
-                                "  Due: %s", task->due);
-    if (task->wait_until != NULL)
-        pos += (size_t)snprintf(meta + pos, sizeof(meta) - pos,
-                                "  Wait until: %s", task->wait_until);
-    detail_push(app, meta, 0);
-
-    if (task->tags.len > 0) {
-        char *joined = join_tags(task);
-        detail_pushf(app, 0, "Tags: %s", joined != NULL ? joined : "");
-        free(joined);
+    if (row == NULL || row->task == NULL) {
+        app->detail = false;
+        return;
     }
-    if (task->waiting_on != NULL)
-        detail_pushf(app, TAM_TUI_ROLE_WARNING, "Waiting on: %s",
-                     task->waiting_on);
-
-    memset(&wait, 0, sizeof(wait));
-    if (giza_task_eval_wait(&app->ws, task, app->today, &wait) == GIZA_OK &&
-        wait.reasons != GIZA_WAIT_NONE) {
-        char reasons[96];
-        const char *text = giza_wait_reasons_to_str(wait.reasons);
-        snprintf(reasons, sizeof(reasons), "%s", text);
-        detail_pushf(app, TAM_TUI_ROLE_WARNING, "Waiting reasons: %s",
-                     reasons);
-    }
-    giza_wait_info_free(&wait);
-
-    for (size_t i = 0; i < task->blocked_by.len; i++) {
-        const char *bid = task->blocked_by.items[i];
-        const giza_task_t *blocker =
-            giza_workspace_find_task_const(&app->ws, bid);
-        if (blocker != NULL)
-            detail_pushf(app, 0, "Blocked by: %s %s", bid,
-                         blocker->title != NULL ? blocker->title : "");
-        else
-            detail_pushf(app, TAM_TUI_ROLE_WARNING,
-                         "Blocked by: %s (missing)", bid);
-    }
-
-    if (row != NULL) {
-        if (row->overdue)
-            detail_pushf(app, TAM_TUI_ROLE_WARNING, "Overdue (due %s)",
-                         task->due != NULL ? task->due : "");
-        else if (row->due_today)
-            detail_pushf(app, TAM_TUI_ROLE_ACCENT, "Due today");
-        detail_pushf(app, TAM_TUI_ROLE_DIM, "Age: %lld days%s",
-                     (long long)row->age_days,
-                     row->stale ? " (stale)" : "");
-    }
-    if (task->resume_note != NULL)
-        detail_pushf(app, 0, "Resume: %s", task->resume_note);
-    if (task->billable || task->visibility == GIZA_VISIBILITY_CLIENT)
-        detail_pushf(app, TAM_TUI_ROLE_DIM, "Visibility: %s%s",
-                     giza_visibility_to_str(task->visibility),
-                     task->billable ? "  Billable: yes" : "");
-
-    detail_push(app, "", 0);
-    if (task->body == NULL || task->body_len == 0) {
-        detail_push(app, "(no body)", TAM_TUI_ROLE_DIM);
-    } else {
-        const char *p = task->body;
-        const char *end = task->body + task->body_len;
-        while (p < end) {
-            const char *nl = memchr(p, '\n', (size_t)(end - p));
-            const char *line_end = nl != NULL ? nl : end;
-            char *line = xstrndup(p, (size_t)(line_end - p));
-            if (line == NULL) break;
-            detail_push(app, line, 0);
-            free(line);
-            if (nl == NULL) break;
-            p = nl + 1;
-        }
-    }
-    for (size_t i = 0; i < task->unknown_fields.len; i++) {
-        detail_pushf(app, TAM_TUI_ROLE_DIM, "%s: %s",
-                     task->unknown_fields.items[i].key,
-                     task->unknown_fields.items[i].value);
-    }
+    giza_ui_detail_build(&app->ws, row, app->today, &app->detail_lines);
     app->detail = true;
 }
 
@@ -1248,58 +866,31 @@ static size_t list_count(void *ctx)
 static void list_row(void *ctx, size_t index, tam_tui_row_t *out)
 {
     giza_tui_app_t *app = (giza_tui_app_t *)ctx;
+    giza_ui_role_t role = GIZA_UI_ROLE_NORMAL;
 
     if (app->tab == TAB_PROJECTS) {
-        const giza_project_row_t *row = &app->projects.items[index];
-        const giza_project_t *project = row->project;
-        snprintf(app->cellbuf[0], sizeof(app->cellbuf[0]), "%s",
-                 project->slug != NULL ? project->slug : project->id);
-        snprintf(app->cellbuf[1], sizeof(app->cellbuf[1]), "%s",
-                 giza_project_status_to_str(project->status));
-        snprintf(app->cellbuf[2], sizeof(app->cellbuf[2]), "%zu",
-                 row->open_count);
-        snprintf(app->cellbuf[3], sizeof(app->cellbuf[3]), "%zu",
-                 row->doing_count);
-        snprintf(app->cellbuf[4], sizeof(app->cellbuf[4]), "%zu",
-                 row->waiting_count);
-        snprintf(app->cellbuf[5], sizeof(app->cellbuf[5]), "%s",
-                 project->name != NULL ? project->name : "");
+        giza_ui_project_cells(&app->projects.items[index],
+                              app->cellbuf, &role);
         for (int i = 0; i < 6; i++) out->cells[i] = app->cellbuf[i];
-        if (row->wip.exceeded) out->role = TAM_TUI_ROLE_WARNING;
+        out->role = tui_role_of(role);
         return;
     }
-
-    {
-        const giza_task_row_t *row = &app->rows.items[index];
-        const giza_task_t *task = row->task;
-        snprintf(app->cellbuf[0], sizeof(app->cellbuf[0]), "%s", task->id);
-        snprintf(app->cellbuf[1], sizeof(app->cellbuf[1]), "%s",
-                 giza_task_state_to_str(task->state));
-        snprintf(app->cellbuf[2], sizeof(app->cellbuf[2]), "%s",
-                 row->project != NULL && row->project->slug != NULL
-                     ? row->project->slug : "-");
-        snprintf(app->cellbuf[3], sizeof(app->cellbuf[3]), "%s",
-                 task->due != NULL ? task->due : "-");
-        snprintf(app->cellbuf[4], sizeof(app->cellbuf[4]), "%s",
-                 task->title != NULL ? task->title : "");
-        for (int i = 0; i < 5; i++) out->cells[i] = app->cellbuf[i];
-        if (row->overdue) out->role = TAM_TUI_ROLE_WARNING;
-        else if (row->due_today) out->role = TAM_TUI_ROLE_ACCENT;
-        else if (row->stale) out->role = TAM_TUI_ROLE_DIM;
-    }
+    giza_ui_task_cells(&app->rows.items[index], app->cellbuf, &role);
+    for (int i = 0; i < 5; i++) out->cells[i] = app->cellbuf[i];
+    out->role = tui_role_of(role);
 }
 
 static size_t detail_count(void *ctx)
 {
-    return ((giza_tui_app_t *)ctx)->lines_len;
+    return ((giza_tui_app_t *)ctx)->detail_lines.len;
 }
 
 static void detail_line(void *ctx, size_t index, tam_tui_line_t *out)
 {
     giza_tui_app_t *app = (giza_tui_app_t *)ctx;
-    out->text = app->lines[index];
+    out->text = app->detail_lines.lines[index];
     out->len = TAM_TUI_NUL;
-    out->role = app->line_roles[index];
+    out->role = tui_role_of(app->detail_lines.roles[index]);
 }
 
 int giza_tui_app_draw(giza_tui_app_t *app, tam_tui_t *tui)
@@ -1522,7 +1113,7 @@ static void handle_action(giza_tui_app_t *app, tam_tui_t *tui,
         return;
 
     if (app->detail) {
-        if (tam_tui_view_action(&app->view, app->lines_len, id)) return;
+        if (tam_tui_view_action(&app->view, app->detail_lines.len, id)) return;
     } else if (tam_tui_list_action(&app->list, row_count(app), id)) {
         free(app->selected_id);
         app->selected_id = selected_task(app) != NULL

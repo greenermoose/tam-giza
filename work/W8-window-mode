@@ -1,0 +1,48 @@
+W8 WINDOW MODE (--GUI) AND PH02 ACCEPTANCE
+
+Date: 2027-01-01
+AI harness: agy 1.6.7
+AI model: gemini-helium-high
+Commits: This commit
+
+GUIDANCE
+
+  Fred: "Do the next work slice of tam-giza."
+  Fred: "I accept tam-giza 0.1.3"
+  Fred: "1 yes, 2 toggle between list and detail, 3 in-window modal,
+  4 yes"
+
+DONE
+
+  - Closed PH02 (P02, P06, ROADMAP 0.1.2/0.1.3) as Done after Fred's
+    acceptance of 0.1.3.
+  - Extracted shared presenter and action layer into
+    src/ui/giza_presenter.{h,c} so --tui and --gui share tabs, action
+    tables, --binds output, row formatting/roles, detail lines, WIP
+    warnings, and clarify/edit validation without drift.
+  - Added src/gui/giza_gui.{h,c} on static tam-atom: window header,
+    7 clickable tabs, atom_rows list toggling with a wrapped detail
+    scroller, find bar, status line with dynamic key hints and doing
+    count, Guide and Commands modals, New/Clarify/Resume/Body modals
+    (in-window atom_text_view_add body editor), cancel confirmation,
+    W7-safe conflict prompt, tam-keys reload, and tam_watch directory
+    watching with 200 ms one-shot debounce (zero idle wakeups).
+  - Wired --gui and --gui --binds in src/cli.c and tam-atom probing
+    plus test_gui and headless.sh in Makefile; bumped VERSION to
+    0.2.0 and installed the development build to PREFIX=~/.local.
+  - Added tests/test_gui.c (83 offscreen checks) and
+    tests/headless.sh (real headless tam-pane check).
+  - Verified make test, make sanitize (ASan/UBSan/LSan), idol-check,
+    check-lua55.lua, check-keys.lua, and identical --tui/--gui
+    --binds output.
+
+FAILED
+
+  - First build failed on atom_timer_fn signature (bool (*)(void *)).
+  - First test_gui run used format_version: instead of format: in its
+    own test fixture. Both fixed immediately.
+
+HANDOFF
+
+  0.2.0 awaits Fred's trial of tam-giza --gui on a copy of
+  playpen/sample-workspace. Next slice is 0.2.1 parity and craft.

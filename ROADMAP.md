@@ -3,12 +3,11 @@
 Project management for a solopreneur or a small business, in text and in
 a window.
 
-- **Current version:** 0.1.3 on `dev` (PH02 0.1.2 `--tui` implemented;
-  awaiting Fred's trial; next PH03 0.2.0)
-- **Progress:** 1 of 4 phases done; PH02 (core and text mode) is in
-  progress with 0.1.0 (core data model, plain-text storage, atomic
-  save and recovery tests) and 0.1.1 (query engine and CLI) done;
-  0.1.2 text mode is implemented and awaits Fred's trial.
+- **Current version:** 0.2.0 on `dev` (PH02 accepted 2027-01-01; PH03
+  0.2.0 `--gui` implemented, awaiting Fred's trial; next 0.2.1)
+- **Progress:** 2 of 4 phases done (PH01, PH02); PH03 (window mode) is
+  in progress with 0.2.0 (`--gui` on tam-atom) implemented and awaiting
+  Fred's trial.
 - **Versioning:** 0.0.x is research and documents; each later phase
   takes a minor version range, and each milestone a minor version.
 
@@ -17,8 +16,8 @@ a window.
 | Phase | Versions | Goal | Plan | Status |
 | --- | --- | --- | --- | --- |
 | PH01 | 0.0.x | Research and requirements | [P01-research-and-requirements.md](plans/P01-research-and-requirements.md) | Done |
-| PH02 | 0.1.x | Core and text mode (`--tui`) | [P02-core-and-tui.md](plans/P02-core-and-tui.md) | In progress |
-| PH03 | 0.2.x | Window mode (`--gui`) | [P03-window-mode.md](plans/P03-window-mode.md) | Planned |
+| PH02 | 0.1.x | Core and text mode (`--tui`) | [P02-core-and-tui.md](plans/P02-core-and-tui.md) | Done |
+| PH03 | 0.2.x | Window mode (`--gui`) | [P03-window-mode.md](plans/P03-window-mode.md) | In progress |
 | PH04 | 0.3.x | Small-business features | [P04-small-business.md](plans/P04-small-business.md) | Planned |
 
 ## Decided
@@ -57,13 +56,14 @@ a window.
 | --- | --- | --- |
 | 0.1.0 | Core data model, plain-text storage, atomic save and recovery tests | Done (2026-12-30) |
 | 0.1.1 | Query engine (Inbox, Today, Next, Waiting, Search) and CLI | Done (2026-12-31) |
-| 0.1.2 | `--tui` on libtam-tui, keybindings and trial dataset | Implemented (2026-12-31; awaiting Fred's trial) |
+| 0.1.2 | `--tui` on libtam-tui, keybindings and trial dataset | Done (2027-01-01, accepted via 0.1.3) |
+| 0.1.3 | Edit safety fixes on conflict copies and editor failures | Done (2027-01-01, accepted by Fred) |
 
 ### Phase PH03: Window mode (0.2.x) — [P03-window-mode.md](plans/P03-window-mode.md)
 
 | Version | Milestone | Status |
 | --- | --- | --- |
-| 0.2.0 | `--gui` on tam-atom with shared core, keys and live reload | Planned |
+| 0.2.0 | `--gui` on tam-atom with shared core, keys and live reload | Implemented (2027-01-01; awaiting Fred's trial) |
 | 0.2.1 | Cross-mode parity (`--tui` and `--gui`) and craft | Planned |
 
 ### Phase PH04: Small-business features (0.3.x) — [P04-small-business.md](plans/P04-small-business.md)
