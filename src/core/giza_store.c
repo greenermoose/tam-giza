@@ -173,6 +173,7 @@ static giza_err_t atomic_write_file(const char *path, const char *buf,
     int rc;
     struct stat st;
 
+    if (len > GIZA_MAX_RECORD_BYTES) return GIZA_ERR_INVALID;
     rc = tam_fs_write_atomic(path, buf, len, TAM_FS_KEEP_MODE, 0644);
     if (rc < 0) {
         return GIZA_ERR_IO;
@@ -912,7 +913,7 @@ giza_err_t giza_task_save_conflict_copy(const giza_workspace_t *ws,
         free(buf);
         return GIZA_ERR_IO;
     }
-    n = snprintf(NULL, 0, "%s.conflict-%ld.md", task->id, (long)getpid());
+    n = snprintf(NULL, 0, "%s.conflict-XXXXXX.md", task->id);
     if (n < 0) {
         free(tasks_dir);
         free(buf);
@@ -924,7 +925,7 @@ giza_err_t giza_task_save_conflict_copy(const giza_workspace_t *ws,
         free(buf);
         return GIZA_ERR_NOMEM;
     }
-    snprintf(fname, (size_t)n + 1, "%s.conflict-%ld.md", task->id, (long)getpid());
+    snprintf(fname, (size_t)n + 1, "%s.conflict-XXXXXX.md", task->id);
     full = tam_path_join(tasks_dir, fname);
     free(fname);
     free(tasks_dir);
@@ -932,7 +933,15 @@ giza_err_t giza_task_save_conflict_copy(const giza_workspace_t *ws,
         free(buf);
         return GIZA_ERR_NOMEM;
     }
-    err = atomic_write_file(full, buf, len, NULL, NULL);
+    /* Reserve a distinct path even for repeated conflicts in one session. */
+    int fd = mkstemps(full, 3);
+    if (fd < 0) {
+        err = GIZA_ERR_IO;
+    } else {
+        err = close(fd) == 0 ? atomic_write_file(full, buf, len, NULL, NULL)
+                             : GIZA_ERR_IO;
+        if (err != GIZA_OK) unlink(full);
+    }
     free(buf);
     if (err != GIZA_OK) {
         free(full);

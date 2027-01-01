@@ -3,7 +3,7 @@
 Project management for a solopreneur or a small business, in text and in
 a window.
 
-- **Current version:** 0.1.2 on `dev` (PH02 0.1.2 `--tui` implemented;
+- **Current version:** 0.1.3 on `dev` (PH02 0.1.2 `--tui` implemented;
   awaiting Fred's trial; next PH03 0.2.0)
 - **Progress:** 1 of 4 phases done; PH02 (core and text mode) is in
   progress with 0.1.0 (core data model, plain-text storage, atomic

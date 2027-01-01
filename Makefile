@@ -85,7 +85,7 @@ all:
 _all:
 	+@$(RUN_STAGE) "Build tam-giza" $(MAKE) $(PAR) --no-print-directory $(B)/tam-giza
 
-$(MAIN_OBJ): VERSION
+$(MAIN_OBJ) $(CLI_OBJS) $(TUI_OBJS): VERSION
 
 $(B)/%.o: src/%.c Makefile
 	@mkdir -p $(@D)

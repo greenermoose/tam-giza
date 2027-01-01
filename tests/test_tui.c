@@ -346,6 +346,16 @@ int main(void)
     send(&s, "\0332");
     CHECK_FIND("Send revised quote to Harbor");
 
+    tam_tty_t dummy = {0};
+    giza_tui_app_attach(s.app, s.tui, &dummy);
+    CHECK(setenv("VISUAL", "sh -c 'echo partial > \"$1\"; exit 1' sh", 1) == 0);
+    send(&s, "B");
+    CHECK_FIND("editor failed");
+    CHECK(setenv("VISUAL", "true", 1) == 0);
+    send(&s, "B");
+    CHECK_FIND("body unchanged");
+    giza_tui_app_attach(s.app, s.tui, NULL);
+
     /* Detail shows the body; Escape returns to the list. */
     send(&s, "\r");
     CHECK_FIND("Spoke with Sam on Tuesday");
@@ -441,6 +451,20 @@ int main(void)
     CHECK(giza_tui_app_draw(s.app, s.tui) == 0);
     snapshot(s.tui);
     CHECK_FIND("conflict copy and reload");
+    /* Make the sidecar directory unavailable until the retry. */
+    char tasks[1024], backup[1024];
+    snprintf(tasks, sizeof(tasks), "%s/tasks", dir);
+    snprintf(backup, sizeof(backup), "%s/backup", dir);
+    CHECK(rename(tasks, backup) == 0);
+    write_file(dir, "tasks", "blocked");
+    send(&s, "y");
+    CHECK_FIND("conflict copy failed");
+    CHECK(unlink(tasks) == 0);
+    CHECK(rename(backup, tasks) == 0);
+    send(&s, "r");
+    CHECK_FIND("Tuesday");
+    send(&s, "\r");
+    CHECK(tam_tui_modal(s.tui) == TAM_TUI_MODAL_CONFIRM);
     send(&s, "y");
     CHECK(dir_has_conflict_copy(dir));
     CHECK_FIND("File the harbour receipts v2");

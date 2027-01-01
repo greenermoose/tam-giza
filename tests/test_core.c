@@ -437,6 +437,10 @@ static void test_conflict_detection_and_resolution(void) {
     CHECK(disk_content != NULL);
     CHECK(strstr(disk_content, "Local in-memory title") != NULL);
     free(disk_content);
+    char *second = NULL;
+    CHECK(giza_task_save_conflict_copy(&loaded, t, &second) == GIZA_OK);
+    CHECK(second && conflict_copy && strcmp(second, conflict_copy) != 0);
+    free(second);
     free(conflict_copy);
 
     /* The sidecar must not break the next full load as a duplicate. */

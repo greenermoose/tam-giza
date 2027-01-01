@@ -7,7 +7,7 @@ tam-atom, all linked in statically.
 
 Follows the tam-idol 1.17.1 standard.
 
-Version 0.1.2 provides the C17 core data model, plain-text storage,
+Version 0.1.3 provides the C17 core data model, plain-text storage,
 atomic writes, conflict detection, the pure query engine, the
 non-interactive CLI, and the `--tui` text mode on libtam-tui:
 

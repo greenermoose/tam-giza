@@ -430,7 +430,7 @@ static void refresh(giza_tui_app_t *app)
             ? xstrdup(app->rows.items[app->list.current].task->id) : NULL;
     }
     free(want);
-    if (app->detail && selected_task(app) == NULL) {
+    if (app->detail) {
         app->detail = false;
         detail_lines_free(app);
     }
@@ -438,7 +438,7 @@ static void refresh(giza_tui_app_t *app)
 
 /* Reload the workspace from disk into a fresh struct first, so a
  * parse failure keeps the in-memory copy. Selection ID survives. */
-static void reload_workspace(giza_tui_app_t *app)
+static bool reload_workspace(giza_tui_app_t *app)
 {
     giza_workspace_t fresh;
     giza_parse_err_t perr;
@@ -452,7 +452,7 @@ static void reload_workspace(giza_tui_app_t *app)
                     perr.message[0] != '\0' ? perr.message
                                             : giza_err_str(err));
         giza_workspace_free(&fresh);
-        return;
+        return false;
     }
     giza_workspace_free(&app->ws);
     app->ws = fresh;
@@ -460,6 +460,7 @@ static void reload_workspace(giza_tui_app_t *app)
     detail_lines_free(app);
     refresh(app);
     set_message(app, "workspace reloaded");
+    return true;
 }
 
 /* Advisory WIP warning text when over the limit, else NULL.
@@ -609,7 +610,7 @@ static void finish_new(giza_tui_app_t *app, const char *title)
     app->selected_id = xstrdup(idbuf);
     if (save_task(app, app->tui, added) == 0)
         saved(app, done, NULL);
-    else if (app->confirm == CONFIRM_NONE)
+    else /* Adding a task may have moved the task array. */
         refresh(app);
 }
 
@@ -958,21 +959,20 @@ static void answer_confirm(giza_tui_app_t *app, tam_tui_t *tui, bool yes)
         giza_task_t *task = id != NULL
             ? giza_workspace_find_task(&app->ws, id) : NULL;
         char *copy_path = NULL;
-        char msg[512];
-
-        if (task != NULL)
-            (void)giza_task_save_conflict_copy(&app->ws, task, &copy_path);
+        giza_err_t err = task != NULL
+            ? giza_task_save_conflict_copy(&app->ws, task, &copy_path)
+            : GIZA_ERR_INVALID;
         free(app->pending_id);
         app->pending_id = NULL;
-        reload_workspace(app);
-        if (copy_path != NULL) {
-            snprintf(msg, sizeof(msg), "conflict copy saved to %s; "
-                     "workspace reloaded", copy_path);
-            free(copy_path);
-        } else {
-            snprintf(msg, sizeof(msg), "workspace reloaded");
+        if (err != GIZA_OK) {
+            set_message(app, "conflict copy failed: %s; edits kept in memory",
+                        giza_err_str(err));
+            return;
         }
-        set_message(app, "%s", msg);
+        if (reload_workspace(app))
+            set_message(app, "conflict copy saved to %s; workspace reloaded",
+                        copy_path);
+        free(copy_path);
     }
 }
 
@@ -995,9 +995,13 @@ static char *read_whole_file(const char *path, size_t *out_len)
         want = fread(buf + len, 1, cap - len, fp);
         if (want == 0) break;
         len += want;
+        if (len > 4u * 1024u * 1024u) { free(buf); fclose(fp); return NULL; }
     }
-    fclose(fp);
-    if (buf == NULL) return xstrdup("");
+    bool failed = ferror(fp);
+    if (fclose(fp) != 0 || failed || memchr(buf, 0, len)) {
+        free(buf);
+        return NULL;
+    }
     buf[len] = '\0';
     if (out_len != NULL) *out_len = len;
     return buf;
@@ -1036,19 +1040,31 @@ static void edit_body(giza_tui_app_t *app, tam_tui_t *tui)
         set_message(app, "cannot create temp file");
         return;
     }
-    if (task->body != NULL)
-        fwrite(task->body, 1, task->body_len, fp);
-    fclose(fp);
+    bool failed = task->body_len &&
+        fwrite(task->body, 1, task->body_len, fp) != task->body_len;
+    if (fclose(fp) != 0 || failed) {
+        unlink(tmpl);
+        set_message(app, "cannot write temp file");
+        return;
+    }
 
     editor = getenv("VISUAL");
     if (editor == NULL || editor[0] == '\0') editor = getenv("EDITOR");
     if (editor == NULL || editor[0] == '\0') editor = "vi";
-    snprintf(cmd, sizeof(cmd), "%s %s", editor, tmpl);
+    if (snprintf(cmd, sizeof(cmd), "%s %s", editor, tmpl) >= (int)sizeof(cmd)) {
+        unlink(tmpl);
+        set_message(app, "editor command too long");
+        return;
+    }
     (void)tam_tui_suspend(tui);
     rc = system(cmd);
     (void)tam_tui_resume(tui);
     tam_tui_invalidate(tui);
-    (void)rc;
+    if (rc != 0) {
+        unlink(tmpl);
+        set_message(app, "editor failed; body unchanged");
+        return;
+    }
 
     content = read_whole_file(tmpl, &len);
     unlink(tmpl);
@@ -1056,10 +1072,7 @@ static void edit_body(giza_tui_app_t *app, tam_tui_t *tui)
         set_message(app, "cannot read edited body");
         return;
     }
-    /* Editors add a final newline; keep exactly the body text. */
-    if (len > 0 && content[len - 1] == '\n') content[--len] = '\0';
-    if (task->body != NULL && strlen(task->body) == len &&
-        memcmp(task->body, content, len) == 0) {
+    if (task->body_len == len && (!len || memcmp(task->body, content, len) == 0)) {
         free(content);
         set_message(app, "body unchanged");
         return;

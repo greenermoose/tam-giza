@@ -55,7 +55,7 @@ giza_err_t giza_task_reload(giza_workspace_t *ws, giza_task_t *task,
                             giza_parse_err_t *perr);
 
 /* Save a conflicted task's local edits to a sidecar file in tasks/
- * (<id>.conflict-<pid>.md) without touching the on-disk original.
+ * (<id>.conflict-<unique>.md) without touching the on-disk original.
  * On success, stores the allocated sidecar path in *out_path if non-NULL
  * (caller frees). */
 giza_err_t giza_task_save_conflict_copy(const giza_workspace_t *ws,

@@ -1,0 +1,26 @@
+W7 KEEP TASK EDITS SAFE
+
+Date: 2026-12-31
+AI harness: Codex 0.180.0
+AI model: gpt-6.3-astra
+Commits: This commit
+
+GUIDANCE
+
+  Fred: "Check the work agy and muse have done today. Does it all look
+  good? If there are any bugs, please fix them."
+
+DONE
+
+  - Keep conflict copies distinct and reload only after saving one.
+  - Reject failed or incomplete editor output and stale detail views.
+  - Rebuild the version consumers. make test and make sanitize passed.
+
+FAILED
+
+  - The original overwrote repeat copies and ignored copy errors.
+    LeakSanitizer needed a run outside the sandbox.
+
+HANDOFF
+
+  The text interface still awaits the user trial.
