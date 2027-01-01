@@ -1211,7 +1211,13 @@ giza_err_t giza_task_complete_with_recurrence(giza_workspace_t *ws,
     if (err == GIZA_OK) err = giza_set_str(&succ.milestone_id, task->milestone_id);
     if (err == GIZA_OK) err = giza_set_str(&succ.assignee, task->assignee);
     if (err == GIZA_OK) {
-        err = giza_set_str(&succ.repeat_anchor, task->repeat_anchor);
+        const char *anchor =
+            task->repeat_anchor != NULL && task->repeat_anchor[0] != '\0'
+                ? task->repeat_anchor
+                : (task->scheduled != NULL && task->scheduled[0] != '\0'
+                       ? task->scheduled
+                       : task->due);
+        err = giza_set_str(&succ.repeat_anchor, anchor);
     }
     if (err == GIZA_OK) err = giza_set_str(&succ.repeat_of, task->id);
     if (err == GIZA_OK && next_scheduled[0] != '\0') {

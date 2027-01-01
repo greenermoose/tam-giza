@@ -844,6 +844,38 @@ static void test_recurrence_spawn(void) {
     CHECK_EQ_STR(successor_id, "");
     CHECK(ws.tasks_len == before + 1);
 
+    /* A legacy unclamped task without repeat_anchor seeds its successor's
+     * anchor from scheduled (else due), so the series does not drift. */
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-legacy-jan31", .title = "Legacy", .state = GIZA_TASK_NEXT,
+        .scheduled = "2027-01-31", .due = "2027-02-02",
+        .repeat_rule = "fixed 1mo"}) != NULL);
+    task = giza_workspace_find_task(&ws, "t-legacy-jan31");
+    CHECK(task != NULL);
+    CHECK(giza_task_complete_with_recurrence(&ws, task,
+                                             "2027-01-31T12:00:00Z",
+                                             "2027-01-31",
+                                             successor_id) == GIZA_OK);
+    succ = giza_workspace_find_task_const(&ws, successor_id);
+    CHECK(succ != NULL);
+    if (succ != NULL) {
+        CHECK_EQ_STR(succ->scheduled, "2027-02-28");
+        CHECK_EQ_STR(succ->repeat_anchor, "2027-01-31");
+        task = giza_workspace_find_task(&ws, successor_id);
+        CHECK(task != NULL);
+        CHECK(giza_task_complete_with_recurrence(&ws, task,
+                                                 "2027-02-28T12:00:00Z",
+                                                 "2027-02-28",
+                                                 successor_id) == GIZA_OK);
+        succ = giza_workspace_find_task_const(&ws, successor_id);
+        CHECK(succ != NULL);
+        if (succ != NULL) {
+            CHECK_EQ_STR(succ->scheduled, "2027-03-31");
+            CHECK_EQ_STR(succ->due, "2027-04-02");
+            CHECK_EQ_STR(succ->repeat_anchor, "2027-01-31");
+        }
+    }
+
     /* A recurring task with no anchor date refuses to complete. */
     CHECK(add_spec(&ws, &(task_spec_t){
         .id = "t-nodate", .title = "NoDate", .state = GIZA_TASK_NEXT,
