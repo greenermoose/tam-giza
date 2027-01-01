@@ -1,0 +1,36 @@
+W11 TRIAL OF 0.3.0 MILESTONES AND RECURRENCE
+
+Date: 2027-01-01
+AI harness: Codex 0.180.0
+AI model: gpt-6.2-sol
+Commits: This commit
+Continues: W10
+
+GUIDANCE
+
+  Fred: "Trial tam-giza. See the muse session for details. Let me know
+  what you find."
+
+DONE
+
+  - Trialed installed 0.3.0 (b0cf5eb) in disposable workspaces. The
+    CLI reported 14 days of slip and flagged an overdue milestone.
+    Invalid date, project, milestone and repeat inputs made no writes.
+  - CLI and terminal completion each saved one February 28 successor
+    for the January 31 task, with a March 2 due date. Cancellation,
+    completion retry, and turning off recurrence spawned nothing.
+    After-done recurrence used the completion date.
+  - The offscreen window displayed the milestone and repeat rule,
+    rejected "monthly" in the edit form, then saved the corrected rule.
+    Completion saved one successor, including March 31 to April 30.
+    A separate Wayland smoke test passed with zero idle wakeups.
+
+FAILED
+
+  - B1: Completing the February successor moved the series to March 28.
+  - B2: An injected successor write failure lost the next occurrence
+    even after a successful CLI retry. The integrity check passed.
+
+HANDOFF
+
+  See B1 and B2 for the reproducers. PH04 0.3.0 awaits Fred's decision.

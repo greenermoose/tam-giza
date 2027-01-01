@@ -80,8 +80,8 @@ BUGS IN OTHER PROJECTS
 
 IN THIS REPOSITORY
 
-  Core features: none yet; tam-giza has no code. Bugs in the documents
-  go here until it does.
+  Core features include tasks, milestones and recurrence.
 
-  Index: no bugs recorded yet. Add one line per bug: its file name and
-  title. Read the record for its status; the index does not repeat it.
+  Index:
+  - B1-fixed-monthly-cadence-drifts.md: Fixed monthly cadence drifts
+  - B2-successor-write-loses-recurrence.md: Failed write loses recurrence
