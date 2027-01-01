@@ -3,7 +3,7 @@ WHATNOW
 What tam-giza is doing now and what comes next. Read this first;
 revise it at the end of every session (work/README-work).
 
-Updated: 2027-01-01, with W11 (0.3.0 trial findings)
+Updated: 2027-01-01, with W12 (B1 and B2 fixed on dev)
 
 STATE
 
@@ -16,19 +16,24 @@ STATE
   sandbox, 0 idle wakeups), as do idol-check, check-lua55,
   check-keys, and identical --tui/--gui --binds.
   W11 confirmed milestones and initial recurrence in CLI, text mode
-  and the offscreen window. Fixed monthly recurrence drifts after a
-  short month (B1). A failed CLI successor save loses the recurrence
-  even after retry (B2). See W10 and plans/P04-small-business.md.
+  and the offscreen window. W12 fixes its two findings on dev
+  (71615f5, "Fix available" in a build Fred runs): B1 monthly
+  drift, via the persisted repeat_anchor cadence origin, and B2
+  successor loss, via repeat_of links, idempotent completion
+  with heal-on-retry, and successor-first saves in every mode.
+  make test and make sanitize pass again. See W10-W12 and
+  plans/P04-small-business.md.
 
 NEXT
 
-  1. Await Fred's decision on the trial findings B1 and B2.
+  1. Fred checks the B1/B2 fix in a build he runs, then decides
+     on the 0.3.0 trial.
   2. On acceptance, mark 0.3.0 and start 0.3.1 (correctable time
      ledger and bookkeeping export) per plans/P04-small-business.md.
 
 WAITING FOR FRED
 
-  Fred's decision on the 0.3.0 trial.
+  Fred's check of the B1/B2 fix and decision on the 0.3.0 trial.
 
 WATCH OUT
 
@@ -46,3 +51,8 @@ WATCH OUT
   Spawning a recurrence successor may reallocate ws->tasks:
   re-find the completed task by ID after
   giza_task_complete_with_recurrence (see W10).
+  Never refresh repeat_anchor when spawning a successor (copy
+  it verbatim) or on unrelated edits, or clamped monthly series
+  drift again (B1). Retrying done on a done recurring task
+  heals a missing successor by design, so deleting a successor
+  and re-running done recreates it (B2).

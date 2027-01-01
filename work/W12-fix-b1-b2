@@ -1,0 +1,55 @@
+W12 FIX B1 AND B2 (MONTHLY DRIFT AND SUCCESSOR LOSS)
+
+Date: 2027-01-01
+AI harness: Muse Code 1.5.5
+AI model: muse-ember-1.1
+Commits: 71615f5 (fix), this commit (records)
+Continues: W11
+
+GUIDANCE
+
+  Fred: "Fix the two bugs in tam-giza that codex found."
+  Then, on the plan: "go"
+
+DONE
+
+  - B1: recurring tasks carry repeat_anchor, the cadence origin
+    date, copied verbatim to successors. giza_repeat_next runs
+    the fixed cadence from the anchor (fallback: scheduled/due
+    for legacy tasks). CLI add/edit and the presenter refresh
+    it only when the rule or scheduled/due changes.
+  - B2: successors carry repeat_of. Completion reuses a linked
+    successor, heals a missing one on a done retry, and
+    recognizes legacy unlinked successors by title, rule,
+    milestone, and computed dates. All six save sites (CLI
+    done/edit, TUI done/edit, GUI done/edit) save the successor
+    before the original and surface successor-save failures;
+    TUI/GUI previously ignored them and reported success.
+  - Headers parse with validation and round-trip; no format
+    version bump (older builds keep them as unknown fields).
+    arch/data-model.md and arch/file-format.md updated.
+  - Tests: test_core round-trip and invalid-header cases,
+    test_query anchored cadence, spawn anchor/link, heal,
+    reuse, legacy; test_cli B1 chain (Jan 31 to Feb 28 to
+    Mar 31 to Apr 30) and B2 heal and crash-between-saves.
+  - make test and make sanitize pass outside the sandbox,
+    headless check clean at 0 idle wakeups. The B1 reproducer
+    from the bug record now prints scheduled 2027-03-31 and
+    due 2027-04-02. B1 and B2 are "Fix available" at 71615f5.
+
+FAILED
+
+  - First heal design dated successors from completed_at. The
+    B2 CLI test failed: completed_at is wall-clock UTC and
+    diverges from the logical today under --today. Heal now
+    dates from the retry date, like a normal completion:
+    fixed stays on the anchor cadence, after-done counts from
+    the retry. The LD_PRELOAD EIO shim from the W11 trial was
+    not rerun; B2 verification uses the exact on-disk failure
+    states instead.
+
+HANDOFF
+
+  B1 and B2 fixes are on dev awaiting Fred's check in a build
+  he runs, then his 0.3.0 acceptance decision. Legacy clamped
+  successors without an anchor keep their drifted cadence.

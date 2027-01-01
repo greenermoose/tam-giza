@@ -1,9 +1,9 @@
 # B1 — Fixed monthly cadence drifts after a short month
 
-- **Status:** Confirmed
+- **Status:** Fix available
 - **Severity:** medium
 - **Affected versions:** 0.3.0 (`b0cf5eb`)
-- **Fixed in:**
+- **Fixed in:** `71615f5` (dev)
 - **Reported:** 2027-01-01, 0.3.0 trial
 
 ## What happens
@@ -41,4 +41,18 @@ calculation starts from day 28.
 
 ## Fix and verification
 
-Open.
+Fixed in `71615f5`. Tasks now carry a `repeat_anchor:` header (the
+cadence origin date), set from scheduled (else due) when the rule
+is created or re-anchored and copied verbatim to successors;
+`giza_repeat_next` runs the fixed cadence from the anchor, falling
+back to scheduled/due for legacy tasks without one. Editing
+scheduled/due or the rule re-anchors; unrelated edits keep the
+anchor. A legacy successor already clamped to Feb 28 without an
+anchor keeps its drifted cadence — the original day is not
+recoverable from the clamped date alone.
+
+Verified 2027-01-01 against `build/tam-giza` at `71615f5`: the
+reproducer above now prints `scheduled: 2027-03-31` and
+`due: 2027-04-02`. Regression coverage: `test_query` anchored
+Feb 28 case, `test_cli` B1 chain through the Apr 30 clamp;
+`make test` and `make sanitize` pass.
