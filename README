@@ -90,7 +90,8 @@ BUILDING
     make clean        remove build output
 
   Needs a C17 compiler, Make, static libtam, static libtam-tui, and
-  static tam-atom.
+  static tam-atom. They are read from ~/.local unless LIBTAM_PREFIX and
+  ATOM_PREFIX name other folders.
 
 
 WHERE THINGS ARE

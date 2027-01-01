@@ -40,7 +40,14 @@ PKG_CONFIG ?= pkg-config
 VERSION := $(shell tr -d '[:space:]' < VERSION)
 
 LIBTAM_MIN = 0.50.0
-export PKG_CONFIG_PATH := $(HOME)/.local/lib/pkgconfig$(if $(PKG_CONFIG_PATH),:$(PKG_CONFIG_PATH))
+# Where libtam is: LIBTAM_PREFIX when you name it, then PKG_CONFIG_PATH, then
+# the development install in ~/.local.
+ifneq ($(LIBTAM_PREFIX),)
+ifeq ($(wildcard $(LIBTAM_PREFIX)/lib/pkgconfig/libtam.pc),)
+$(error LIBTAM_PREFIX=$(LIBTAM_PREFIX) has no lib/pkgconfig/libtam.pc)
+endif
+endif
+export PKG_CONFIG_PATH := $(if $(LIBTAM_PREFIX),$(LIBTAM_PREFIX)/lib/pkgconfig:)$(if $(PKG_CONFIG_PATH),$(PKG_CONFIG_PATH):)$(HOME)/.local/lib/pkgconfig
 ifeq ($(filter clean _clean uninstall _uninstall,$(MAKECMDGOALS)),)
 LIBTAM_OK := $(shell $(PKG_CONFIG) --atleast-version=$(LIBTAM_MIN) libtam 2>/dev/null && echo yes)
 ifeq ($(LIBTAM_OK),)
@@ -59,18 +66,16 @@ LIBTAM_TUI_LIBS := $(shell $(PKG_CONFIG) --libs libtam-tui 2>/dev/null)
 LIBTAM_ARCHIVES := $(shell $(PKG_CONFIG) --variable=archives libtam)
 LIBTAM_TUI_ARCHIVES := $(shell $(PKG_CONFIG) --variable=archives libtam-tui 2>/dev/null)
 TAM_ATOM_MIN = 0.6.41
-TAM_ATOM_OK := $(shell $(PKG_CONFIG) --atleast-version=$(TAM_ATOM_MIN) tam-atom 2>/dev/null && echo yes)
+# ATOM_PREFIX is where tam-atom is, when that is not where pkg-config says. A
+# staged tam-atom.pc names its final folder, so use the files by path.
+ATOM_PREFIX ?= $(shell $(PKG_CONFIG) --variable=prefix tam-atom 2>/dev/null)
+TAM_ATOM_OK := $(shell $(PKG_CONFIG) --atleast-version=$(TAM_ATOM_MIN) $(ATOM_PREFIX)/lib/pkgconfig/tam-atom.pc 2>/dev/null && echo yes)
 ifeq ($(TAM_ATOM_OK),)
-$(error tam-giza needs tam-atom $(TAM_ATOM_MIN) or later; install it, or add its pkg-config directory to PKG_CONFIG_PATH)
+$(error tam-giza needs tam-atom $(TAM_ATOM_MIN) or later; install it, or set ATOM_PREFIX to where it is)
 endif
-TAM_ATOM_PREFIX := $(shell $(PKG_CONFIG) --variable=prefix tam-atom 2>/dev/null)
-TAM_ATOM_ROWS_OK := $(shell test -f $(TAM_ATOM_PREFIX)/include/atom/rows.h && echo yes)
-ifeq ($(TAM_ATOM_ROWS_OK),)
-$(error tam-giza needs tam-atom with atom/rows.h under $(TAM_ATOM_PREFIX))
-endif
-TAM_ATOM_CFLAGS := $(shell $(PKG_CONFIG) --cflags tam-atom 2>/dev/null)
-TAM_ATOM_LIBS := $(shell $(PKG_CONFIG) --libs tam-atom 2>/dev/null)
-TAM_ATOM_ARCHIVES := $(shell $(PKG_CONFIG) --variable=libdir tam-atom 2>/dev/null)/libatom.a
+TAM_ATOM_CFLAGS := -I$(ATOM_PREFIX)/include
+TAM_ATOM_ARCHIVES := $(ATOM_PREFIX)/lib/libatom.a
+TAM_ATOM_LIBS := $(TAM_ATOM_ARCHIVES) -lm
 endif
 
 TAM_PANE ?= ../tam-pane/build/tam-pane

@@ -3,9 +3,13 @@ WHATNOW
 What tam-giza is doing now and what comes next. Read this first;
 revise it at the end of every session (work/README-work).
 
-Updated: 2027-01-01, with W13 (0.3.1 implemented on dev)
+Updated: 2027-01-01, with W15
 
 STATE
+
+  0.3.3 on dev (W15): the build uses the libtam in
+  LIBTAM_PREFIX when you name it, then PKG_CONFIG_PATH, then ~/.local.
+  The program is unchanged.
 
   0.3.2 on dev (W14): The window and terminal use the shared Guide; needs libtam
   0.64.0 and tam-atom 0.6.41.
