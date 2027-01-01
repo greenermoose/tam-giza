@@ -1,7 +1,7 @@
 # P03: Window mode
 
 - **Status:** in progress (0.2.0 done 2027-01-01, accepted by Fred;
-  next 0.2.1 cross-mode parity and craft)
+  0.2.1 implemented 2027-01-01, awaiting Fred's trial)
 - **Phase:** PH03
 
 ## Goal
@@ -69,6 +69,38 @@ exact `src/core/` model, views, actions, and keybindings as `--tui`.
   - Offscreen tests (`tests/test_gui.c`, 83 checks) and headless
     compositor check (`tests/headless.sh`, 0 idle wakeups) pass under
     `make test` and `make sanitize`.
+
+- **0.2.1 implementation choices (2027-01-01):**
+  - Parity matrix over every presenter action: `--tui` and `--gui`
+    already shared all decision logic in `src/core/` and
+    `src/ui/giza_presenter.{h,c}`; the gaps were test coverage and
+    test drivers, not production behaviour. No production parity
+    defect was found.
+  - `tests/test_gui.c` grows 83 to 195 checks, mirroring the
+    `test_tui` scenarios: pause notice, paging/first/last, pane
+    toggle, blank capture, blank-clears edit fields, project
+    filter set/clear, search submit/cancel, cancel-task confirm,
+    modal cancels leaving disk unchanged, reload success/failure,
+    conflict keep-edits and copy-failure retry, quit, and a
+    320x240 tiny-window render.
+  - New test drivers in `src/gui/giza_gui.h` follow the existing
+    helper pattern: `giza_gui_app_search` (the find-bar callback
+    now shares `apply_search` with it), `giza_gui_app_answer_cancel`
+    (the confirm callback now shares `resolve_cancel_task`), and
+    `giza_gui_app_cancel_modal` (closes via `atom_dialog_close`).
+  - tam-atom allows one active modal per window, and the answer
+    helpers bypass the confirm widget's own close, leaving it
+    active on that window. Tests therefore give each confirm
+    scenario a fresh offscreen window; live use is unaffected
+    because the real dialog closes its widget before calling back.
+  - `tests/test_parity.c` (115 checks) links both front ends into
+    one binary and edits one workspace TUI then GUI then TUI,
+    verifying IDs, the blocking link, tags, resume note, body,
+    and the unknown field `x_custom_keep` survive both hops.
+  - Not covered offscreen: mouse tab/row clicks and the live
+    keys-file reload watch (both need real widget/compositor
+    events); every action remains reachable by keyboard, as
+    required. Craft beyond the tiny-window floor is Fred's trial.
 
 ## Open points
 

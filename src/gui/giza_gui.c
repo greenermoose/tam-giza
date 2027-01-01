@@ -744,15 +744,12 @@ static void open_conflict_confirm(giza_gui_app_t *app)
     }
 }
 
-static void on_cancel_task_confirm(atom_widget *owner, bool accepted,
-                                   void *data)
+static void resolve_cancel_task(giza_gui_app_t *app, bool accepted)
 {
-    giza_gui_app_t *app = data;
     giza_task_t *task;
     char now[21];
     char done[256];
 
-    (void)owner;
     app->modal = MODAL_NONE;
     if (!accepted) {
         free(app->pending_id);
@@ -776,6 +773,13 @@ static void on_cancel_task_confirm(atom_widget *owner, bool accepted,
     if (save_task(app, task) == 0)
         after_saved(app, done, giza_ui_task_project(&app->ws, task));
     sync_mode_visibility(app);
+}
+
+static void on_cancel_task_confirm(atom_widget *owner, bool accepted,
+                                   void *data)
+{
+    (void)owner;
+    resolve_cancel_task((giza_gui_app_t *)data, accepted);
 }
 
 /* ---- Actions & modals ---- */
@@ -1537,6 +1541,18 @@ static void on_tab_click(atom_widget *btn, void *data)
     }
 }
 
+/* Shared by the find-bar callback and giza_gui_app_search(). */
+static void apply_search(giza_gui_app_t *app, const char *text)
+{
+    free(app->search_text);
+    app->search_text = text[0] != '\0' ? xstrdup(text) : NULL;
+    app->tab = GIZA_TAB_SEARCH;
+    app->detail = false;
+    giza_ui_detail_free(&app->detail_lines);
+    refresh(app);
+    sync_mode_visibility(app);
+}
+
 static void on_find_done(atom_widget *bar, const char *text, void *data)
 {
     giza_gui_app_t *app = data;
@@ -1545,12 +1561,7 @@ static void on_find_done(atom_widget *bar, const char *text, void *data)
         sync_mode_visibility(app);
         return;
     }
-    free(app->search_text);
-    app->search_text = text[0] != '\0' ? xstrdup(text) : NULL;
-    app->tab = GIZA_TAB_SEARCH;
-    app->detail = false;
-    giza_ui_detail_free(&app->detail_lines);
-    refresh(app);
+    apply_search(app, text);
     atom_find_bar_close(app->find_bar);
     sync_mode_visibility(app);
 }
@@ -2199,6 +2210,28 @@ void giza_gui_app_answer_conflict(giza_gui_app_t *app, bool save_copy)
 {
     if (app == NULL || !app->conflict_pending) return;
     resolve_conflict(app, save_copy);
+}
+
+void giza_gui_app_answer_cancel(giza_gui_app_t *app, bool accepted)
+{
+    if (app == NULL || app->modal != MODAL_CONFIRM_CANCEL) return;
+    resolve_cancel_task(app, accepted);
+}
+
+void giza_gui_app_search(giza_gui_app_t *app, const char *text)
+{
+    if (app == NULL) return;
+    if (text == NULL) {
+        sync_mode_visibility(app);
+        return;
+    }
+    apply_search(app, text);
+}
+
+void giza_gui_app_cancel_modal(giza_gui_app_t *app)
+{
+    if (app == NULL || app->mw.body == NULL) return;
+    atom_dialog_close(app->mw.body, false);
 }
 
 /* ---- Interactive Wayland entry point ---- */

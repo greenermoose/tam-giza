@@ -3,7 +3,8 @@
  * capture, clarify/edit validation, resume/body edits, done with
  * unblocking, conflict handling, read-only format refusal, live
  * external-change checks, and narrow-window rendering without a
- * Wayland compositor. */
+ * Wayland compositor. test_parity_actions adds the 0.2.1 --tui
+ * counterparts; tests/test_parity.c covers the cross-mode loop. */
 
 #include <dirent.h>
 #include <errno.h>
@@ -421,6 +422,295 @@ static void test_mutations_and_conflicts(const char *ws_dir)
     atom_del(win);
 }
 
+/* 0.2.1 parity: the --gui counterparts of the test_tui scenarios
+ * (pause notice, paging, pane toggle, blank-clears edit fields,
+ * project filter set/clear, search submit/cancel, cancel-task
+ * confirmation, modal cancels leaving disk unchanged, reload
+ * success/failure, conflict keep-edits and copy-failure retry,
+ * commands menu, quit, tiny-window render). Done-with-unblocking,
+ * capture/edit/resume/body saves, clean external reload, stray-file
+ * filtering, and the conflict sidecar are covered above. */
+static void test_parity_actions(const char *ws_dir)
+{
+    atom_widget *win = atom_win_offscreen(960, 680, 120);
+    char err[256] = "";
+    giza_gui_app_t *app;
+    tam_key_event_t key;
+    char *tpath = tam_path_join(ws_dir, "tasks/t-20261230-0001.md");
+    char *text;
+
+    app = giza_gui_app_open(win, ws_dir, "2026-12-31", false, err, sizeof(err));
+    CHECK(app != NULL);
+    if (app == NULL) { free(tpath); atom_del(win); return; }
+
+    /* Pause is a text-terminal action; the window says so. */
+    giza_gui_app_action(app, "pause");
+    CHECK(strstr(giza_gui_app_status(app), "pause is only") != NULL);
+
+    /* Paging, first, and last clamp within the Today rows. */
+    giza_gui_app_action(app, "last");
+    CHECK(strcmp(giza_gui_app_selected_id(app), "t-20261230-0005") == 0);
+    giza_gui_app_action(app, "page-down");
+    CHECK(strcmp(giza_gui_app_selected_id(app), "t-20261230-0005") == 0);
+    giza_gui_app_action(app, "first");
+    CHECK(strcmp(giza_gui_app_selected_id(app), "t-20261230-0001") == 0);
+    giza_gui_app_action(app, "page-up");
+    CHECK(strcmp(giza_gui_app_selected_id(app), "t-20261230-0001") == 0);
+
+    /* Tab toggles list/detail like Enter; Escape backs out. */
+    giza_gui_app_action(app, "next-pane");
+    CHECK(giza_gui_app_in_detail(app));
+    giza_gui_app_action(app, "next-pane");
+    CHECK(!giza_gui_app_in_detail(app));
+    giza_gui_app_action(app, "previous-pane");
+    CHECK(giza_gui_app_in_detail(app));
+    giza_gui_app_action(app, "cancel");
+    CHECK(!giza_gui_app_in_detail(app));
+
+    /* Blank capture is refused, as the TUI prompt refuses it. */
+    CHECK(giza_gui_app_capture(app, "") < 0);
+    CHECK(strstr(giza_gui_app_status(app), "blank") != NULL);
+
+    /* Blank optional edit fields clear; seeded values round-trip. */
+    CHECK(giza_gui_app_edit_fields(app, "doing", "", "high",
+                                   "", "", "", "", "", "") == 0);
+    text = read_file(tpath);
+    CHECK(text != NULL);
+    if (text != NULL) {
+        CHECK(strstr(text, "project:") == NULL);
+        CHECK(strstr(text, "resume_note:") == NULL);
+        CHECK(strstr(text, "due:") == NULL);
+        free(text);
+    }
+    CHECK(giza_gui_app_edit_fields(app, "doing", "harbor", "high",
+                                   "", "2026-12-31", "", "",
+                                   "Finish pricing row", "") == 0);
+
+    /* Projects: Enter filters Today by the project, Escape clears. */
+    giza_gui_app_action(app, "tab-5");
+    CHECK(giza_gui_app_tab(app) == GIZA_TAB_PROJECTS);
+    giza_gui_app_action(app, "open");
+    CHECK(giza_gui_app_tab(app) == GIZA_TAB_TODAY);
+    CHECK(strstr(giza_gui_app_status(app), "showing project harbor") != NULL);
+    CHECK(giza_gui_app_row_count(app) == 1);
+    giza_gui_app_action(app, "cancel");
+    CHECK(strstr(giza_gui_app_status(app), "project filter cleared") != NULL);
+    CHECK(giza_gui_app_row_count(app) == 2);
+
+    /* Search: cancel keeps the tab; submit lands on the Search tab;
+     * an empty query clears the text and shows every open task. */
+    giza_gui_app_search(app, NULL);
+    CHECK(giza_gui_app_tab(app) == GIZA_TAB_TODAY);
+    CHECK(giza_gui_app_search_text(app) == NULL);
+    giza_gui_app_search(app, "invoice");
+    CHECK(giza_gui_app_tab(app) == GIZA_TAB_SEARCH);
+    CHECK(strcmp(giza_gui_app_search_text(app), "invoice") == 0);
+    CHECK(strcmp(giza_gui_app_selected_id(app), "t-20261230-0002") == 0);
+    giza_gui_app_search(app, "");
+    CHECK(giza_gui_app_tab(app) == GIZA_TAB_SEARCH);
+    CHECK(giza_gui_app_search_text(app) == NULL);
+    CHECK(giza_gui_app_row_count(app) == 5);
+
+    /* Cancel task asks first: No keeps it, Yes cancels it on disk.
+     * Each confirm gets a fresh window: tam-atom allows one active
+     * modal per window, and answering via the helper bypasses the
+     * widget close that would free the confirm dialog. */
+    {
+        char *p3 = tam_path_join(ws_dir, "tasks/t-20261230-0003.md");
+        for (int answer = 0; answer <= 1; answer++) {
+            atom_widget *win2 = atom_win_offscreen(960, 680, 120);
+            giza_gui_app_t *app2 = giza_gui_app_open(win2, ws_dir,
+                                                     "2026-12-31", false,
+                                                     err, sizeof(err));
+            CHECK(app2 != NULL);
+            if (app2 != NULL) {
+                giza_gui_app_action(app2, "tab-1");
+                CHECK(strcmp(giza_gui_app_selected_id(app2),
+                             "t-20261230-0003") == 0);
+                giza_gui_app_action(app2, "cancel-task");
+                CHECK(giza_gui_app_modal_open(app2));
+                giza_gui_app_answer_cancel(app2, answer != 0);
+                CHECK(!giza_gui_app_modal_open(app2));
+                text = read_file(p3);
+                CHECK(text != NULL &&
+                      strstr(text, answer ? "state: cancelled"
+                                          : "state: inbox") != NULL);
+                free(text);
+                giza_gui_app_free(app2);
+            }
+            atom_del(win2);
+        }
+        free(p3);
+    }
+
+    /* Modal cancels (new/edit/resume/body/guide) change nothing. */
+    giza_gui_app_action(app, "tab-2");
+    CHECK(strcmp(giza_gui_app_selected_id(app), "t-20261230-0001") == 0);
+    text = read_file(tpath);
+    CHECK(text != NULL);
+    giza_gui_app_action(app, "new");
+    CHECK(giza_gui_app_modal_open(app));
+    giza_gui_app_cancel_modal(app);
+    CHECK(!giza_gui_app_modal_open(app));
+    giza_gui_app_action(app, "edit");
+    CHECK(giza_gui_app_modal_open(app));
+    giza_gui_app_cancel_modal(app);
+    CHECK(!giza_gui_app_modal_open(app));
+    giza_gui_app_action(app, "resume-note");
+    CHECK(giza_gui_app_modal_open(app));
+    giza_gui_app_cancel_modal(app);
+    CHECK(!giza_gui_app_modal_open(app));
+    giza_gui_app_action(app, "edit-body");
+    CHECK(giza_gui_app_modal_open(app));
+    giza_gui_app_cancel_modal(app);
+    CHECK(!giza_gui_app_modal_open(app));
+    {
+        char *after = read_file(tpath);
+        CHECK(after != NULL && text != NULL && strcmp(after, text) == 0);
+        free(after);
+    }
+    free(text);
+    giza_gui_app_action(app, "guidance");
+    CHECK(giza_gui_app_modal_open(app));
+    giza_gui_app_cancel_modal(app);
+    CHECK(!giza_gui_app_modal_open(app));
+
+    /* Commands menu opens over the list and renders. */
+    giza_gui_app_action(app, "execute");
+    CHECK(has_ink(atom_win_render(win)));
+
+    /* Reload: a parse failure keeps the in-memory workspace; a
+     * clean reload reports and keeps the selection. */
+    {
+        char *p4 = tam_path_join(ws_dir, "tasks/t-20261201-0004.md");
+        char *before = read_file(p4);
+        write_file(p4, "this is not a task file\n");
+        giza_gui_app_action(app, "reload");
+        CHECK(strstr(giza_gui_app_status(app), "reload failed") != NULL);
+        CHECK(strcmp(giza_gui_app_selected_id(app), "t-20261230-0001") == 0);
+        CHECK(before != NULL);
+        if (before != NULL) {
+            write_file(p4, before);
+            free(before);
+        }
+        giza_gui_app_action(app, "reload");
+        CHECK(strstr(giza_gui_app_status(app), "workspace reloaded") != NULL);
+        CHECK(strcmp(giza_gui_app_selected_id(app), "t-20261230-0001") == 0);
+        free(p4);
+    }
+
+    /* Conflict answered No keeps local edits in memory (disk still
+     * holds the external version); check_external then reloads.
+     * Fresh window per confirm, as with cancel-task above. */
+    {
+        atom_widget *win2 = atom_win_offscreen(960, 680, 120);
+        giza_gui_app_t *app2 = giza_gui_app_open(win2, ws_dir,
+                                                 "2026-12-31", false,
+                                                 err, sizeof(err));
+        CHECK(app2 != NULL);
+        if (app2 != NULL) {
+            giza_gui_app_action(app2, "tab-2");
+            CHECK(strcmp(giza_gui_app_selected_id(app2),
+                         "t-20261230-0001") == 0);
+            write_file(tpath,
+                       "format: 1\n"
+                       "id: t-20261230-0001\n"
+                       "title: External edit won\n"
+                       "state: doing\n"
+                       "project: p-20261230-001\n"
+                       "due: 2026-12-31\n"
+                       "created_at: 2026-12-20T10:00:00Z\n"
+                       "updated_at: 2026-12-31T15:00:00Z\n"
+                       "---\n"
+                       "Disk body.\n");
+            CHECK(giza_gui_app_set_body(app2, "Local conflicting body.\n") == 1);
+            CHECK(giza_gui_app_conflict_pending(app2));
+            giza_gui_app_answer_conflict(app2, false);
+            CHECK(!giza_gui_app_conflict_pending(app2));
+            CHECK(count_conflicts(ws_dir) == 0);
+            CHECK(strstr(giza_gui_app_status(app2), "Conflict kept") != NULL);
+            text = read_file(tpath);
+            CHECK(text != NULL && strstr(text, "External edit won") != NULL);
+            free(text);
+            CHECK(giza_gui_app_check_external(app2) == 1);
+            giza_gui_app_free(app2);
+        }
+        atom_del(win2);
+    }
+
+    /* Conflict-copy failure keeps the prompt for a retry, as in
+     * --tui: block the tasks directory, fail, unblock, succeed. */
+    {
+        char *tasks = tam_path_join(ws_dir, "tasks");
+        char *backup = tam_path_join(ws_dir, "backup");
+        atom_widget *win2 = atom_win_offscreen(960, 680, 120);
+        giza_gui_app_t *app2 = giza_gui_app_open(win2, ws_dir,
+                                                 "2026-12-31", false,
+                                                 err, sizeof(err));
+        CHECK(app2 != NULL);
+        if (app2 != NULL) {
+            giza_gui_app_action(app2, "tab-2");
+            CHECK(strcmp(giza_gui_app_selected_id(app2),
+                         "t-20261230-0001") == 0);
+            write_file(tpath,
+                       "format: 1\n"
+                       "id: t-20261230-0001\n"
+                       "title: External again\n"
+                       "state: doing\n"
+                       "project: p-20261230-001\n"
+                       "due: 2026-12-31\n"
+                       "created_at: 2026-12-20T10:00:00Z\n"
+                       "updated_at: 2026-12-31T16:00:00Z\n"
+                       "---\n"
+                       "Disk body two.\n");
+            CHECK(giza_gui_app_set_body(app2, "Local body two.\n") == 1);
+            CHECK(rename(tasks, backup) == 0);
+            write_file(tasks, "blocked");
+            giza_gui_app_answer_conflict(app2, true);
+            CHECK(giza_gui_app_conflict_pending(app2));
+            CHECK(strstr(giza_gui_app_status(app2),
+                         "conflict copy failed") != NULL);
+            CHECK(unlink(tasks) == 0);
+            CHECK(rename(backup, tasks) == 0);
+            giza_gui_app_answer_conflict(app2, true);
+            CHECK(!giza_gui_app_conflict_pending(app2));
+            CHECK(count_conflicts(ws_dir) == 1);
+            CHECK(giza_gui_app_check_external(app2) == 0);
+            giza_gui_app_free(app2);
+        }
+        atom_del(win2);
+        free(tasks);
+        free(backup);
+    }
+
+    /* Tiny window still renders list and detail (craft floor). */
+    {
+        atom_widget *tiny = atom_win_offscreen(320, 240, 120);
+        giza_gui_app_t *tapp = giza_gui_app_open(tiny, ws_dir, "2026-12-31",
+                                                 false, err, sizeof(err));
+        CHECK(tapp != NULL);
+        if (tapp != NULL) {
+            CHECK(has_ink(atom_win_render(tiny)));
+            giza_gui_app_action(tapp, "open");
+            CHECK(giza_gui_app_in_detail(tapp));
+            CHECK(has_ink(atom_win_render(tiny)));
+            giza_gui_app_free(tapp);
+        }
+        atom_del(tiny);
+    }
+
+    /* Quit by key, as in --tui. */
+    memset(&key, 0, sizeof(key));
+    key.type = TAM_KEY_CHAR;
+    key.codepoint = 'q';
+    CHECK(giza_gui_app_key(app, &key));
+    CHECK(giza_gui_app_quit(app));
+
+    free(tpath);
+    giza_gui_app_free(app);
+    atom_del(win);
+}
+
 int main(void)
 {
     char tmpl[] = "/tmp/tam-giza-gui-test.XXXXXX";
@@ -434,6 +724,21 @@ int main(void)
     test_mutations_and_conflicts(ws_dir);
     atom_shutdown();
     remove_tree(ws_dir);
+
+    /* Parity slice on its own seeded workspace (seed_workspace
+     * paths are fixed, so it cannot share the mutated one). */
+    {
+        char tmpl2[] = "/tmp/tam-giza-gui-parity.XXXXXX";
+        char *ws2 = mkdtemp(tmpl2);
+        CHECK(ws2 != NULL);
+        if (ws2 != NULL) {
+            CHECK(atom_init() == 0);
+            seed_workspace(ws2);
+            test_parity_actions(ws2);
+            atom_shutdown();
+            remove_tree(ws2);
+        }
+    }
 
     printf("test_gui: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

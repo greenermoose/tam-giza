@@ -3,33 +3,42 @@ WHATNOW
 What tam-giza is doing now and what comes next. Read this first;
 revise it at the end of every session (work/README-work).
 
-Updated: 2027-01-01, with W8
+Updated: 2027-01-01, with W9
 
 STATE
 
-  Version 0.2.0 on dev (installed to ~/.local/bin/tam-giza).
-  PH02 (0.1.0-0.1.3) is Done: Fred accepted 0.1.3 on 2027-01-01,
-  closing P02 and P06.
-  PH03 0.2.0 (--gui on tam-atom) is Done (accepted by Fred on
-  2027-01-01): shared presenter/action layer in
-  src/ui/giza_presenter.{h,c},
-  window front end in src/gui/giza_gui.{h,c} with header, 7 tabs,
-  atom_rows list/detail toggle, find bar, status line, guide/commands
-  modals, capture/clarify/resume/body modals, conflict prompt with
-  unique sidecars, tam-keys reload, and zero-poll tam_watch external
-  change detection. --tui and --gui --binds match byte-for-byte.
-  make test and make sanitize pass: core (8 groups), query, test_tui
-  (207 checks), test_gui (83 checks), test_cli.lua, and headless.sh
-  on tam-pane (0 idle wakeups). See W8 and plans/P03-window-mode.md.
+  Version 0.2.1 on dev (installed to ~/.local/bin/tam-giza).
+  PH02 (0.1.0-0.1.3) is Done. PH03 0.2.0 (--gui on tam-atom) is
+  Done, accepted by Fred on 2027-01-01.
+  PH03 0.2.1 (cross-mode parity and craft) is implemented and
+  awaits Fred's trial: every presenter action now has a --gui
+  test mirroring --tui (test_gui 83 -> 195 checks), and the new
+  test_parity (115 checks) edits one workspace in --tui, then
+  --gui, then --tui again, verifying IDs, blocking links, tags,
+  resume note, body, and unknown fields survive both hops.
+  No production parity defect was found; the shared presenter
+  already carried the logic. New GUI test drivers:
+  giza_gui_app_search, giza_gui_app_answer_cancel, and
+  giza_gui_app_cancel_modal. Craft floor covered: 320x240
+  tiny-window list and detail render.
+  make test and make sanitize pass (core 8 groups, query,
+  test_tui 207, test_gui 195, test_parity 115, test_cli.lua,
+  headless.sh 0 idle wakeups); idol-check, check-lua55, and
+  check-keys pass; --tui/--gui --binds identical. See W9.
 
 NEXT
 
-  1. Implement PH03 0.2.1 (cross-mode parity and craft) per
-     plans/P03-window-mode.md.
+  1. Fred tries 0.2.1: cp -r playpen/sample-workspace
+     /tmp/giza-trial, edit a task in --tui (resume note, body),
+     reopen it in --gui and back, and shrink the window; then
+     accept or reject 0.2.1.
+  2. After acceptance, mark 0.2.1 and PH03 done in ROADMAP,
+     P03, and here, then start PH04 0.3.0 per
+     plans/P04-small-business.md.
 
 WAITING FOR FRED
 
-  Nothing right now; 0.2.0 was accepted on 2027-01-01.
+  Trial and acceptance of 0.2.1 (both modes on one workspace).
 
 WATCH OUT
 
@@ -40,3 +49,7 @@ WATCH OUT
   Conflict sidecars (<id>.conflict-<unique>.md) are skipped by the
   loader and by the GUI watch snapshot on purpose; do not treat
   them as duplicate IDs.
+  tam-atom allows one active modal per window. The GUI answer
+  test helpers bypass the confirm widget's own close and leave
+  it active on that window, so tests give each confirm scenario
+  a fresh offscreen window (see W9).

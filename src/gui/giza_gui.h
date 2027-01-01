@@ -71,6 +71,14 @@ int giza_gui_app_edit_fields(giza_gui_app_t *app,
 int giza_gui_app_set_resume(giza_gui_app_t *app, const char *resume);
 int giza_gui_app_set_body(giza_gui_app_t *app, const char *body);
 void giza_gui_app_answer_conflict(giza_gui_app_t *app, bool save_copy);
+/* Answer the pending cancel-task confirmation (no-op when none). */
+void giza_gui_app_answer_cancel(giza_gui_app_t *app, bool accepted);
+/* Submit a find-bar search exactly as on_find_done does; text==NULL
+ * is the cancel case (tab and search text unchanged). */
+void giza_gui_app_search(giza_gui_app_t *app, const char *text);
+/* Close the open modal dialog as its Cancel button does, so tests
+ * can drive the not-accepted finish paths (no-op when none open). */
+void giza_gui_app_cancel_modal(giza_gui_app_t *app);
 
 #ifdef __cplusplus
 }

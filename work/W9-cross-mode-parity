@@ -1,0 +1,63 @@
+W9 CROSS-MODE PARITY AND CRAFT (0.2.1)
+
+Date: 2027-01-01
+AI harness: Muse Code 1.5.5
+AI model: muse-ember-1.1
+Commits: This commit
+Continues: W8
+
+GUIDANCE
+
+  Fred: "Do the next work slice for tam-giza."
+  Fred: "go" (on the 0.2.1 parity plan)
+
+DONE
+
+  - Built the parity matrix over every presenter action. The
+    shared layer (src/core, src/ui/giza_presenter) already made
+    --tui and --gui agree; the gaps were GUI test coverage and
+    drivers, not production behaviour. No defect found in
+    production code.
+  - Grew tests/test_gui.c from 83 to 195 checks with the --tui
+    counterparts: pause notice, paging/first/last, pane toggle,
+    blank capture, blank-clearing edit fields, project filter
+    set/clear, search submit/cancel, cancel-task confirm,
+    new/edit/resume/body/guide modal cancels leaving disk
+    unchanged, reload success and parse-failure, conflict
+    keep-edits, conflict-copy failure and retry, commands menu,
+    quit by key, and a 320x240 tiny-window render.
+  - Added GUI test drivers giza_gui_app_search,
+    giza_gui_app_answer_cancel, and giza_gui_app_cancel_modal;
+    the find-bar and confirm callbacks now share apply_search
+    and resolve_cancel_task with them, so tests drive the live
+    paths. Wired tests/test_parity.c into the Makefile.
+  - Added tests/test_parity.c (115 checks): one workspace
+    edited in --tui (resume, $EDITOR body, priority), then
+    --gui (clarify, body), then --tui again, verifying IDs,
+    blocked_by link, tags, resume note, body, and the unknown
+    field x_custom_keep after every hop.
+  - Bumped VERSION to 0.2.1, installed to ~/.local/bin, and
+    recorded the slice as awaiting Fred's trial in ROADMAP,
+    P03, README, and WHATNOW.
+  - Verified: make test and make sanitize (headless Wayland
+    check outside the sandbox, 0 idle wakeups), idol-check,
+    check-lua55, check-keys (repo and --binds), and identical
+    --tui/--gui --binds output.
+
+FAILED
+
+  - First parity run: 7 failures, all modal-open assertions.
+    tam-atom allows one active modal per window, and the answer
+    helpers bypass the confirm widget close, leaving it active
+    and blocking later dialogs. Fixed in the tests with a fresh
+    offscreen window per confirm scenario; live code unaffected.
+  - First parity round-trip: the TUI resume edit appended to
+    the seeded note instead of replacing it. Fixed in the test
+    with Ctrl+K before typing, as the clarify flow does.
+
+HANDOFF
+
+  0.2.1 awaits Fred's trial of both modes on one workspace.
+  On acceptance, mark 0.2.1 and PH03 done, then PH04 0.3.0.
+  Mouse clicks and the live keys-reload watch remain covered
+  only by his live trial, not offscreen tests.

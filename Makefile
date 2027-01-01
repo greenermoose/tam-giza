@@ -95,7 +95,7 @@ TUI_OBJS = $(patsubst src/%.c,$(B)/%.o,$(TUI_SRCS))
 GUI_SRCS = src/gui/giza_gui.c
 GUI_OBJS = $(patsubst src/%.c,$(B)/%.o,$(GUI_SRCS))
 MAIN_OBJ = $(B)/main.o
-TEST_NAMES = test_core test_query test_tui test_gui
+TEST_NAMES = test_core test_query test_tui test_gui test_parity
 TEST_BINS = $(addprefix $(B)/tests/,$(TEST_NAMES))
 LIBS = $(LIBTAM_LIBS)
 
@@ -127,6 +127,10 @@ $(B)/tests/test_tui: tests/test_tui.c $(CORE_OBJS) $(UI_OBJS) $(TUI_OBJS) $(LIBT
 $(B)/tests/test_gui: tests/test_gui.c $(CORE_OBJS) $(UI_OBJS) $(GUI_OBJS) $(LIBTAM_ARCHIVES) $(LIBTAM_TUI_ARCHIVES) $(TAM_ATOM_ARCHIVES)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(CORE_OBJS) $(UI_OBJS) $(GUI_OBJS) $(TAM_ATOM_LIBS) $(LIBTAM_TUI_LIBS) $(LIBS)
+
+$(B)/tests/test_parity: tests/test_parity.c $(CORE_OBJS) $(UI_OBJS) $(TUI_OBJS) $(GUI_OBJS) $(LIBTAM_ARCHIVES) $(LIBTAM_TUI_ARCHIVES) $(TAM_ATOM_ARCHIVES)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(CORE_OBJS) $(UI_OBJS) $(TUI_OBJS) $(GUI_OBJS) $(TAM_ATOM_LIBS) $(LIBTAM_TUI_LIBS) $(LIBS)
 
 check:
 	+@$(RUN_SESSION) "tam-giza: check" $(MAKE) --no-print-directory _check
