@@ -1,6 +1,6 @@
 # P04: Small-business features
 
-- **Status:** not started (waits for PH03 / 0.2.1)
+- **Status:** not started
 - **Phase:** PH04
 
 ## Goal
