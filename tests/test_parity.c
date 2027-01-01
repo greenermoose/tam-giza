@@ -326,14 +326,14 @@ static void phase_tui_edits(const char *dir)
     giza_tui_app_attach(s.app, s.tui, NULL);
 
     /* Clarify: keep state and project, set priority medium, keep
-     * the other six fields with Enter. */
+     * the other eight fields with Enter. */
     send(&s, "e");
     CHECK(tam_tui_modal(s.tui) == TAM_TUI_MODAL_PROMPT);
     send(&s, "\r");
     send(&s, "\r");
     send(&s, "\013"); /* Ctrl+K: clear the seeded priority */
     send(&s, "medium\r");
-    for (int i = 0; i < 6; i++) send(&s, "\r");
+    for (int i = 0; i < 8; i++) send(&s, "\r");
 
     snprintf(path, sizeof(path), "%s/tasks/t-20261230-0001.md", dir);
     text = read_file(path);

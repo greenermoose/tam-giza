@@ -102,6 +102,8 @@ typedef struct giza_ui_edit_fields {
     char *waiting_on;
     char *resume;
     char *tags;
+    char *milestone;    /* milestone ID, or "" */
+    char *repeat;       /* canonical rule text, or "" */
 } giza_ui_edit_fields_t;
 
 void giza_ui_edit_free(giza_ui_edit_fields_t *f);
@@ -111,10 +113,20 @@ bool giza_ui_edit_seed(const giza_workspace_t *ws,
 
 /* Validate all fields before mutating *task. On error writes a
  * user-facing message into errbuf and leaves *task untouched. Does not
- * save to disk (caller saves with conflict handling). */
+ * save to disk (caller saves with conflict handling). Editing a task
+ * to done spawns its recurrence successor in ws (see
+ * giza_task_complete_with_recurrence); ws->tasks may reallocate, so
+ * re-find *task by ID afterwards. */
 bool giza_ui_apply_edit(giza_workspace_t *ws, giza_task_t *task,
                         const giza_ui_edit_fields_t *f,
                         char *errbuf, size_t errcap);
+
+/* As giza_ui_apply_edit, plus successor_id (32 bytes, when non-NULL)
+ * receives the spawned successor's ID, or "" when none was spawned. */
+bool giza_ui_apply_edit_ex(giza_workspace_t *ws, giza_task_t *task,
+                           const giza_ui_edit_fields_t *f,
+                           char *errbuf, size_t errcap,
+                           char successor_id[32]);
 
 #ifdef __cplusplus
 }

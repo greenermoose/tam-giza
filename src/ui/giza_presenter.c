@@ -205,6 +205,23 @@ void giza_ui_detail_build(const giza_workspace_t *ws,
     if (task->waiting_on != NULL)
         detail_pushf(out, GIZA_UI_ROLE_WARNING, "Waiting on: %s",
                      task->waiting_on);
+    if (task->milestone_id != NULL) {
+        const giza_milestone_t *ms =
+            giza_workspace_find_milestone_const(ws, task->milestone_id);
+        if (ms != NULL)
+            detail_pushf(out, GIZA_UI_ROLE_NORMAL, "Milestone: %s (%s)",
+                         ms->name != NULL ? ms->name : task->milestone_id,
+                         task->milestone_id);
+        else
+            detail_pushf(out, GIZA_UI_ROLE_WARNING, "Milestone: %s (missing)",
+                         task->milestone_id);
+    }
+    if (task->repeat.mode != GIZA_REPEAT_NONE) {
+        char rule[32];
+
+        if (giza_repeat_to_str(&task->repeat, rule, sizeof(rule)) >= 0)
+            detail_pushf(out, GIZA_UI_ROLE_NORMAL, "Repeat: %s", rule);
+    }
 
     memset(&wait, 0, sizeof(wait));
     if (today != NULL &&
@@ -377,6 +394,8 @@ void giza_ui_edit_free(giza_ui_edit_fields_t *f)
     free(f->waiting_on);
     free(f->resume);
     free(f->tags);
+    free(f->milestone);
+    free(f->repeat);
     memset(f, 0, sizeof(*f));
 }
 
@@ -403,6 +422,16 @@ bool giza_ui_edit_seed(const giza_workspace_t *ws,
     out->waiting_on = xstrdup(task->waiting_on);
     out->resume = xstrdup(task->resume_note);
     out->tags = giza_ui_join_tags(task);
+    out->milestone = xstrdup(task->milestone_id);
+    out->repeat = xstrdup("");
+    if (task->repeat.mode != GIZA_REPEAT_NONE) {
+        char rule[32];
+
+        if (giza_repeat_to_str(&task->repeat, rule, sizeof(rule)) >= 0) {
+            free(out->repeat);
+            out->repeat = xstrdup(rule);
+        }
+    }
     if (out->state == NULL || out->project == NULL || out->priority == NULL) {
         giza_ui_edit_free(out);
         return false;
@@ -410,15 +439,19 @@ bool giza_ui_edit_seed(const giza_workspace_t *ws,
     return true;
 }
 
-bool giza_ui_apply_edit(giza_workspace_t *ws, giza_task_t *task,
-                        const giza_ui_edit_fields_t *f,
-                        char *errbuf, size_t errcap)
+bool giza_ui_apply_edit_ex(giza_workspace_t *ws, giza_task_t *task,
+                           const giza_ui_edit_fields_t *f,
+                           char *errbuf, size_t errcap,
+                           char successor_id[32])
 {
     giza_task_state_t state;
     giza_priority_t priority;
     const giza_project_t *project = NULL;
+    const giza_milestone_t *milestone = NULL;
+    giza_repeat_t repeat;
     giza_str_list_t tags;
     char now[21];
+    char today[11];
 
     if (ws == NULL || task == NULL || f == NULL) {
         if (errbuf != NULL && errcap > 0)
@@ -447,6 +480,32 @@ bool giza_ui_apply_edit(giza_workspace_t *ws, giza_task_t *task,
         if (errbuf != NULL && errcap > 0)
             snprintf(errbuf, errcap, "edit failed: invalid priority '%s'",
                      f->priority != NULL ? f->priority : "");
+        return false;
+    }
+    if (f->milestone != NULL && f->milestone[0] != '\0') {
+        milestone = giza_workspace_find_milestone_const(ws, f->milestone);
+        if (milestone == NULL) {
+            if (errbuf != NULL && errcap > 0)
+                snprintf(errbuf, errcap, "edit failed: milestone '%s' not found",
+                         f->milestone);
+            return false;
+        }
+    }
+    memset(&repeat, 0, sizeof(repeat));
+    if (f->repeat != NULL && f->repeat[0] != '\0' &&
+        !giza_repeat_from_str(f->repeat, &repeat)) {
+        if (errbuf != NULL && errcap > 0)
+            snprintf(errbuf, errcap, "edit failed: invalid repeat rule '%s' "
+                     "(want e.g. 'fixed 1mo' or 'after-done 7d')", f->repeat);
+        return false;
+    }
+    if (state == GIZA_TASK_DONE && giza_task_is_open(task) &&
+        repeat.mode != GIZA_REPEAT_NONE &&
+        (f->scheduled == NULL || f->scheduled[0] == '\0') &&
+        (f->due == NULL || f->due[0] == '\0')) {
+        if (errbuf != NULL && errcap > 0)
+            snprintf(errbuf, errcap, "edit failed: a recurring task needs "
+                     "a scheduled or due date to complete");
         return false;
     }
     if ((f->scheduled != NULL && f->scheduled[0] != '\0' &&
@@ -502,7 +561,41 @@ bool giza_ui_apply_edit(giza_workspace_t *ws, giza_task_t *task,
                  f->resume != NULL && f->resume[0] != '\0' ? f->resume : NULL);
     giza_str_list_free(&task->tags);
     task->tags = tags;
-    giza_task_set_state(task, state, now);
+    giza_set_str(&task->milestone_id,
+                 milestone != NULL ? milestone->id : NULL);
+    task->repeat = repeat;
+    if (successor_id != NULL) {
+        successor_id[0] = '\0';
+    }
+    if (state == GIZA_TASK_DONE) {
+        char tid[32];
+
+        snprintf(tid, sizeof(tid), "%s", task->id != NULL ? task->id : "");
+        if (giza_today_local(today) != GIZA_OK) {
+            memcpy(today, now, 10);
+            today[10] = '\0';
+        }
+        if (giza_task_complete_with_recurrence(ws, task, now, today,
+                                               successor_id) != GIZA_OK) {
+            if (errbuf != NULL && errcap > 0)
+                snprintf(errbuf, errcap, "edit failed: cannot complete task");
+            return false;
+        }
+        /* Spawning may have reallocated ws->tasks; re-find before use. */
+        task = giza_workspace_find_task(ws, tid);
+        if (task == NULL) {
+            return false;
+        }
+    } else {
+        giza_task_set_state(task, state, now);
+    }
     task->dirty = true;
     return true;
+}
+
+bool giza_ui_apply_edit(giza_workspace_t *ws, giza_task_t *task,
+                        const giza_ui_edit_fields_t *f,
+                        char *errbuf, size_t errcap)
+{
+    return giza_ui_apply_edit_ex(ws, task, f, errbuf, errcap, NULL);
 }

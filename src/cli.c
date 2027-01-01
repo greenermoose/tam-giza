@@ -45,11 +45,14 @@ static void print_usage(FILE *out) {
         "  init                                create a new workspace\n"
         "  add [options] <title>               capture a task\n"
         "  list [view] [options]               view: inbox, today (default),\n"
-        "                                      next, waiting, projects, stale,\n"
+        "                                      next, waiting, projects,\n"
+        "                                      milestones, stale,\n"
         "                                      search <query>, all\n"
-        "  show <id>                           show a task or project\n"
+        "  show <id>                           show a task, project, or milestone\n"
         "  edit <id> [options]                 change a task\n"
-        "  done <id> [--cancel]                complete (or cancel) a task\n"
+        "  done <id> [--cancel]                complete (or cancel) a task;\n"
+        "                                      a recurring task spawns its successor\n"
+        "  milestone add|list|show|edit        manage milestones (0.3.0)\n"
         "  check [--clean-tmp]                 check workspace integrity\n"
         "  --tui                               text mode on libtam-tui\n"
         "  --gui                               window mode on tam-atom\n"
@@ -66,13 +69,14 @@ static void print_subcommand_usage(FILE *out, const char *cmd) {
             "  --priority <none|low|medium|high>\n"
             "  --scheduled <date> --due <date> --wait-until <date>\n"
             "  --waiting-on <text> --tag <tag> --blocked-by <id>\n"
+            "  --milestone <id> --repeat <rule>\n"
             "  --resume-note <text> --visibility <private|client>\n"
             "  --billable --body <text> -- <title>\n");
     } else if (strcmp(cmd, "list") == 0) {
         fprintf(out,
             "Usage: tam-giza list [view] [options]\n"
-            "  --project <id|slug> --tag <tag> --state <state>\n"
-            "  --stale-days <N> --include-closed --tsv\n");
+            "  --project <id|slug> --milestone <id> --tag <tag>\n"
+            "  --state <state> --stale-days <N> --include-closed --tsv\n");
     } else if (strcmp(cmd, "show") == 0) {
         fprintf(out, "Usage: tam-giza show <id>\n");
     } else if (strcmp(cmd, "edit") == 0) {
@@ -84,11 +88,23 @@ static void print_subcommand_usage(FILE *out, const char *cmd) {
             "  --resume-note <text> --add-tag <tag> --remove-tag <tag>\n"
             "  --add-blocker <id> --remove-blocker <id>\n"
             "  --visibility <private|client> --billable <true|false>\n"
+            "  --milestone <id|none> --repeat <rule|none>\n"
             "  --body <text>\n");
     } else if (strcmp(cmd, "done") == 0) {
         fprintf(out, "Usage: tam-giza done <id> [--cancel]\n");
     } else if (strcmp(cmd, "check") == 0) {
         fprintf(out, "Usage: tam-giza check [--clean-tmp]\n");
+    } else if (strcmp(cmd, "milestone") == 0) {
+        fprintf(out,
+            "Usage: tam-giza milestone <add|list|show|edit> [options]\n"
+            "  add --project <id|slug> --name <text> [--id <id>]\n"
+            "      [--baseline <date>] [--target <date>]\n"
+            "      [--condition <text>] [--status <open|done|dropped>]\n"
+            "  list [--tsv]\n"
+            "  show <id>\n"
+            "  edit <id> [--name <text>] [--project <id|slug|none>]\n"
+            "      [--baseline <date|none>] [--target <date|none>]\n"
+            "      [--condition <text>] [--status <open|done|dropped>]\n");
     } else if (strcmp(cmd, "init") == 0) {
         fprintf(out, "Usage: tam-giza init\n");
     } else if (strcmp(cmd, "tui") == 0) {
@@ -417,6 +433,8 @@ static int cmd_add(int argc, char **argv, const cli_globals_t *g) {
     const char *waiting_on = NULL;
     const char *resume_note = NULL;
     const char *vis_arg = NULL;
+    const char *milestone_arg = NULL;
+    const char *repeat_arg = NULL;
     const char *body = NULL;
     bool billable = false;
     bool after_dd = false;
@@ -481,6 +499,12 @@ static int cmd_add(int argc, char **argv, const cli_globals_t *g) {
             if (code != EXIT_OK) goto out;
         } else if (strcmp(arg, "--visibility") == 0) {
             code = take_value(argc, argv, &i, arg, &vis_arg);
+            if (code != EXIT_OK) goto out;
+        } else if (strcmp(arg, "--milestone") == 0) {
+            code = take_value(argc, argv, &i, arg, &milestone_arg);
+            if (code != EXIT_OK) goto out;
+        } else if (strcmp(arg, "--repeat") == 0) {
+            code = take_value(argc, argv, &i, arg, &repeat_arg);
             if (code != EXIT_OK) goto out;
         } else if (strcmp(arg, "--body") == 0) {
             code = take_value(argc, argv, &i, arg, &body);
@@ -556,6 +580,24 @@ static int cmd_add(int argc, char **argv, const cli_globals_t *g) {
         }
         err = giza_set_str(&task.project_id, p->id);
         if (err != GIZA_OK) { code = err_exit(err, "set project"); goto out; }
+    }
+    if (milestone_arg != NULL) {
+        const giza_milestone_t *ms =
+            giza_workspace_find_milestone_const(&ws, milestone_arg);
+        if (ms == NULL) {
+            fprintf(stderr, "tam-giza: milestone '%s' not found\n", milestone_arg);
+            code = EXIT_FAIL; goto out;
+        }
+        err = giza_set_str(&task.milestone_id, ms->id);
+        if (err != GIZA_OK) { code = err_exit(err, "set milestone"); goto out; }
+    }
+    if (repeat_arg != NULL) {
+        if (!giza_repeat_from_str(repeat_arg, &task.repeat)) {
+            fprintf(stderr, "tam-giza: invalid repeat rule '%s' "
+                            "(want e.g. 'fixed 1mo' or 'after-done 7d')\n",
+                    repeat_arg);
+            code = EXIT_USAGE; goto out;
+        }
     }
     if (prio_arg != NULL) {
         if (!giza_priority_from_str(prio_arg, &task.priority)) {
@@ -669,6 +711,16 @@ static void print_task_human(const giza_workspace_t *ws,
     if (t->resume_note != NULL && t->resume_note[0] != '\0') {
         printf(" resume:%s", t->resume_note);
     }
+    if (t->milestone_id != NULL && t->milestone_id[0] != '\0') {
+        printf(" milestone:%s", t->milestone_id);
+    }
+    if (t->repeat.mode != GIZA_REPEAT_NONE) {
+        char rule[32];
+
+        if (giza_repeat_to_str(&t->repeat, rule, sizeof(rule)) >= 0) {
+            printf(" repeat:%s", rule);
+        }
+    }
     printf("]  %s\n", t->title ? t->title : "");
 }
 
@@ -712,6 +764,47 @@ static void print_project_tsv(const giza_project_row_t *row, size_t num) {
     free(name);
 }
 
+static void print_milestone_human(const giza_milestone_row_t *row, size_t num) {
+    const giza_milestone_t *ms = row->milestone;
+    char slip[32];
+
+    if (row->has_slip) {
+        snprintf(slip, sizeof slip, "%+lld", (long long)row->slip_days);
+    } else {
+        snprintf(slip, sizeof slip, "-");
+    }
+    printf("%zu  %-16s %-9s %-18s target:%s baseline:%s slip:%s "
+           "open:%zu done:%zu cancelled:%zu growth:%zu%s  %s\n",
+           num, ms->id, giza_milestone_status_to_str(ms->status),
+           row->project ? row->project->slug : "-",
+           ms->target_date ? ms->target_date : "-",
+           ms->baseline_date ? ms->baseline_date : "-",
+           slip, row->open_count, row->done_count, row->cancelled_count,
+           row->growth_count, row->overdue ? " overdue" : "",
+           ms->name ? ms->name : "");
+}
+
+static void print_milestone_tsv(const giza_milestone_row_t *row, size_t num) {
+    const giza_milestone_t *ms = row->milestone;
+    char *name = tsv_sanitize(ms->name);
+    char slip[32];
+
+    if (row->has_slip) {
+        snprintf(slip, sizeof slip, "%lld", (long long)row->slip_days);
+    } else {
+        slip[0] = '\0';
+    }
+    printf("%zu\t%s\t%s\t%s\t%s\t%s\t%s\t%zu\t%zu\t%zu\t%zu\t%zu\t%s\t%s\n",
+           num, ms->id, giza_milestone_status_to_str(ms->status),
+           row->project ? row->project->slug : "",
+           ms->target_date ? ms->target_date : "",
+           ms->baseline_date ? ms->baseline_date : "",
+           slip, row->total_count, row->open_count, row->done_count,
+           row->cancelled_count, row->growth_count,
+           row->overdue ? "true" : "false", name ? name : "");
+    free(name);
+}
+
 static int cmd_list(int argc, char **argv, const cli_globals_t *g) {
     giza_workspace_t ws;
     char *path = NULL;
@@ -719,15 +812,18 @@ static int cmd_list(int argc, char **argv, const cli_globals_t *g) {
     giza_query_filter_t filter;
     giza_query_result_t tasks;
     giza_project_list_t projects;
+    giza_milestone_list_t milestones;
     giza_view_t view = GIZA_VIEW_TODAY;
     const char *search = NULL;
     const char *project_ref = NULL;
+    const char *milestone_ref = NULL;
     const char *tag = NULL;
     const char *state_arg = NULL;
     const char *stale_arg = NULL;
     bool include_closed = false;
     bool tsv = false;
     bool projects_view = false;
+    bool milestones_view = false;
     const char **words = NULL;
     size_t words_len = 0;
     int code = EXIT_OK;
@@ -744,6 +840,7 @@ static int cmd_list(int argc, char **argv, const cli_globals_t *g) {
     memset(&filter, 0, sizeof filter);
     memset(&tasks, 0, sizeof tasks);
     memset(&projects, 0, sizeof projects);
+    memset(&milestones, 0, sizeof milestones);
     code = load_workspace(g, &ws, &path, today);
     if (code != EXIT_OK) {
         goto out;
@@ -759,6 +856,9 @@ static int cmd_list(int argc, char **argv, const cli_globals_t *g) {
             include_closed = true;
         } else if (strcmp(arg, "--project") == 0) {
             code = take_value(argc, argv, &i, arg, &project_ref);
+            if (code != EXIT_OK) goto out;
+        } else if (strcmp(arg, "--milestone") == 0) {
+            code = take_value(argc, argv, &i, arg, &milestone_ref);
             if (code != EXIT_OK) goto out;
         } else if (strcmp(arg, "--tag") == 0) {
             code = take_value(argc, argv, &i, arg, &tag);
@@ -785,6 +885,8 @@ static int cmd_list(int argc, char **argv, const cli_globals_t *g) {
     if (words_len > 0) {
         if (strcmp(words[0], "projects") == 0) {
             projects_view = true;
+        } else if (strcmp(words[0], "milestones") == 0) {
+            milestones_view = true;
         } else if (!giza_view_from_str(words[0], &view)) {
             fprintf(stderr, "tam-giza: unknown view '%s'\n", words[0]);
             code = EXIT_USAGE; goto out;
@@ -803,6 +905,7 @@ static int cmd_list(int argc, char **argv, const cli_globals_t *g) {
         }
     }
     filter.project_ref = project_ref;
+    filter.milestone_id = milestone_ref;
     filter.tag = tag;
     filter.include_closed = include_closed;
     if (state_arg != NULL) {
@@ -813,6 +916,18 @@ static int cmd_list(int argc, char **argv, const cli_globals_t *g) {
         filter.has_state = true;
     }
 
+    if (milestones_view) {
+        code = giza_query_milestones(&ws, today, &milestones);
+        if (code != GIZA_OK) {
+            code = err_exit(code, "query milestones");
+            goto out;
+        }
+        for (size_t j = 0; j < milestones.len; j++) {
+            if (tsv) print_milestone_tsv(&milestones.items[j], j + 1);
+            else      print_milestone_human(&milestones.items[j], j + 1);
+        }
+        goto out;
+    }
     if (projects_view) {
         code = giza_query_projects(&ws, today, filter.stale_days, &projects);
         if (code != GIZA_OK) {
@@ -847,6 +962,344 @@ out:
     free((void *)search);
     giza_query_result_free(&tasks);
     giza_project_list_free(&projects);
+    giza_milestone_list_free(&milestones);
+    giza_workspace_free(&ws);
+    free(path);
+    return code;
+}
+
+/* ----------------------------- milestone ------------------------------- */
+
+static int cmd_milestone(int argc, char **argv, const cli_globals_t *g) {
+    giza_workspace_t ws;
+    char *path = NULL;
+    char today[11];
+    const char *action;
+    int code = EXIT_OK;
+    giza_err_t err;
+    size_t i;
+
+    if (argc < 2 || strcmp(argv[1], "--help") == 0) {
+        print_subcommand_usage(stdout, "milestone");
+        return argc < 2 ? EXIT_USAGE : EXIT_OK;
+    }
+    action = argv[1];
+    if (strcmp(action, "add") != 0 && strcmp(action, "list") != 0 &&
+        strcmp(action, "show") != 0 && strcmp(action, "edit") != 0) {
+        fprintf(stderr, "tam-giza: unknown milestone action '%s' "
+                        "(want add, list, show, or edit)\n", action);
+        return EXIT_USAGE;
+    }
+    code = load_workspace(g, &ws, &path, today);
+    if (code != EXIT_OK) {
+        return code;
+    }
+
+    if (strcmp(action, "list") == 0) {
+        giza_milestone_list_t milestones;
+        bool tsv = false;
+
+        memset(&milestones, 0, sizeof milestones);
+        for (i = 2; i < (size_t)argc; i++) {
+            if (strcmp(argv[i], "--tsv") == 0) {
+                tsv = true;
+            } else {
+                fprintf(stderr, "tam-giza: unknown option '%s'\n", argv[i]);
+                code = EXIT_USAGE;
+                goto out;
+            }
+        }
+        err = giza_query_milestones(&ws, today, &milestones);
+        if (err != GIZA_OK) {
+            code = err_exit(err, "query milestones");
+            goto out;
+        }
+        for (i = 0; i < milestones.len; i++) {
+            if (tsv) print_milestone_tsv(&milestones.items[i], i + 1);
+            else      print_milestone_human(&milestones.items[i], i + 1);
+        }
+        giza_milestone_list_free(&milestones);
+        goto out;
+    }
+
+    if (strcmp(action, "add") == 0) {
+        giza_milestone_t ms;
+        giza_milestone_t *added = NULL;
+        const char *id_arg = NULL;
+        const char *project_arg = NULL;
+        const char *name_arg = NULL;
+        const char *baseline = NULL;
+        const char *target = NULL;
+        const char *condition = NULL;
+        const char *status_arg = NULL;
+        const giza_project_t *proj = NULL;
+        char idbuf[32];
+
+        giza_milestone_init(&ms);
+        for (i = 2; i < (size_t)argc; i++) {
+            const char *arg = argv[i];
+            if (strcmp(arg, "--id") == 0) {
+                code = take_value(argc, argv, &i, arg, &id_arg);
+            } else if (strcmp(arg, "--project") == 0) {
+                code = take_value(argc, argv, &i, arg, &project_arg);
+            } else if (strcmp(arg, "--name") == 0) {
+                code = take_value(argc, argv, &i, arg, &name_arg);
+            } else if (strcmp(arg, "--baseline") == 0) {
+                code = take_value(argc, argv, &i, arg, &baseline);
+            } else if (strcmp(arg, "--target") == 0) {
+                code = take_value(argc, argv, &i, arg, &target);
+            } else if (strcmp(arg, "--condition") == 0) {
+                code = take_value(argc, argv, &i, arg, &condition);
+            } else if (strcmp(arg, "--status") == 0) {
+                code = take_value(argc, argv, &i, arg, &status_arg);
+            } else {
+                fprintf(stderr, "tam-giza: unknown option '%s'\n", arg);
+                code = EXIT_USAGE;
+                goto out;
+            }
+            if (code != EXIT_OK) goto out;
+        }
+        if (project_arg == NULL) {
+            fprintf(stderr, "tam-giza: milestone add needs --project\n");
+            code = EXIT_USAGE;
+            goto out;
+        }
+        if (name_arg == NULL || name_arg[0] == '\0') {
+            fprintf(stderr, "tam-giza: milestone add needs --name\n");
+            code = EXIT_USAGE;
+            goto out;
+        }
+        proj = giza_workspace_resolve_project_const(&ws, project_arg);
+        if (proj == NULL) {
+            fprintf(stderr, "tam-giza: project '%s' not found\n", project_arg);
+            code = EXIT_FAIL;
+            goto out;
+        }
+        if (baseline != NULL && !giza_valid_date(baseline)) {
+            fprintf(stderr, "tam-giza: --baseline: invalid date '%s'\n", baseline);
+            code = EXIT_USAGE;
+            goto out;
+        }
+        if (target != NULL && !giza_valid_date(target)) {
+            fprintf(stderr, "tam-giza: --target: invalid date '%s'\n", target);
+            code = EXIT_USAGE;
+            goto out;
+        }
+        if (status_arg != NULL &&
+            !giza_milestone_status_from_str(status_arg, &ms.status)) {
+            fprintf(stderr, "tam-giza: invalid status '%s'\n", status_arg);
+            code = EXIT_USAGE;
+            goto out;
+        }
+        if (id_arg != NULL) {
+            if (!giza_valid_id(id_arg)) {
+                fprintf(stderr, "tam-giza: invalid milestone ID '%s'\n", id_arg);
+                code = EXIT_USAGE;
+                goto out;
+            }
+            snprintf(idbuf, sizeof idbuf, "%s", id_arg);
+        } else {
+            err = giza_workspace_next_milestone_id(&ws, today, idbuf);
+            if (err != GIZA_OK) {
+                code = err_exit(err, "generate milestone ID");
+                goto out;
+            }
+        }
+        if (giza_workspace_find_milestone_const(&ws, idbuf) != NULL) {
+            fprintf(stderr, "tam-giza: duplicate milestone ID '%s'\n", idbuf);
+            code = EXIT_FAIL;
+            goto out;
+        }
+        /* A new milestone's baseline is its first target. */
+        if (baseline == NULL) {
+            baseline = target;
+        }
+        err = giza_set_str(&ms.id, idbuf);
+        if (err == GIZA_OK) err = giza_set_str(&ms.project_id, proj->id);
+        if (err == GIZA_OK) err = giza_set_str(&ms.name, name_arg);
+        if (err == GIZA_OK) err = giza_set_str(&ms.baseline_date, baseline);
+        if (err == GIZA_OK) err = giza_set_str(&ms.target_date, target);
+        if (err == GIZA_OK) err = giza_set_str(&ms.condition, condition);
+        if (err != GIZA_OK) {
+            code = err_exit(err, "set milestone field");
+            giza_milestone_free(&ms);
+            goto out;
+        }
+        ms.dirty = true;
+        err = giza_workspace_add_milestone(&ws, &ms, &added);
+        if (err != GIZA_OK) {
+            code = err_exit(err, "add milestone");
+            giza_milestone_free(&ms);
+            goto out;
+        }
+        err = giza_save_milestone(&ws, added, false);
+        if (err != GIZA_OK) {
+            code = err_exit(err, "save milestone");
+            goto out;
+        }
+        printf("%s\n", idbuf);
+        goto out;
+    }
+
+    if (strcmp(action, "show") == 0) {
+        giza_milestone_list_t milestones;
+        const giza_milestone_t *ms;
+        const giza_milestone_row_t *row = NULL;
+
+        memset(&milestones, 0, sizeof milestones);
+        if (argc < 3) {
+            fprintf(stderr, "tam-giza: milestone show needs an ID\n");
+            code = EXIT_USAGE;
+            goto out;
+        }
+        ms = giza_workspace_find_milestone_const(&ws, argv[2]);
+        if (ms == NULL) {
+            fprintf(stderr, "tam-giza: milestone '%s' not found\n", argv[2]);
+            code = EXIT_FAIL;
+            goto out;
+        }
+        err = giza_query_milestones(&ws, today, &milestones);
+        if (err != GIZA_OK) {
+            code = err_exit(err, "query milestones");
+            goto out;
+        }
+        for (i = 0; i < milestones.len; i++) {
+            if (milestones.items[i].milestone == ms) {
+                row = &milestones.items[i];
+                break;
+            }
+        }
+        printf("id: %s\n", ms->id);
+        printf("name: %s\n", ms->name ? ms->name : "");
+        printf("status: %s\n", giza_milestone_status_to_str(ms->status));
+        printf("project: %s\n", row != NULL && row->project != NULL
+               ? row->project->slug : "-");
+        if (ms->baseline_date) printf("baseline_date: %s\n", ms->baseline_date);
+        if (ms->target_date) printf("target_date: %s\n", ms->target_date);
+        if (ms->condition) printf("condition: %s\n", ms->condition);
+        printf("visibility: %s\n", giza_visibility_to_str(ms->visibility));
+        if (row != NULL) {
+            printf("total: %zu\n", row->total_count);
+            printf("open: %zu\n", row->open_count);
+            printf("done: %zu\n", row->done_count);
+            printf("cancelled: %zu\n", row->cancelled_count);
+            printf("baseline_scope: %zu\n", row->baseline_count);
+            printf("scope_growth: %zu\n", row->growth_count);
+            if (row->has_slip) {
+                printf("slip_days: %lld\n", (long long)row->slip_days);
+            }
+            printf("overdue: %s\n", row->overdue ? "true" : "false");
+        }
+        for (i = 0; i < ms->unknown_fields.len; i++) {
+            printf("x_%s: %s\n", ms->unknown_fields.items[i].key,
+                   ms->unknown_fields.items[i].value);
+        }
+        if (ms->notes != NULL && ms->notes_len > 0) {
+            printf("---\n");
+            fwrite(ms->notes, 1, ms->notes_len, stdout);
+            if (ms->notes[ms->notes_len - 1] != '\n') {
+                printf("\n");
+            }
+        }
+        giza_milestone_list_free(&milestones);
+        goto out;
+    }
+
+    /* edit */
+    {
+        giza_milestone_t *ms;
+
+        if (argc < 3) {
+            fprintf(stderr, "tam-giza: milestone edit needs an ID\n");
+            code = EXIT_USAGE;
+            goto out;
+        }
+        ms = giza_workspace_find_milestone(&ws, argv[2]);
+        if (ms == NULL) {
+            fprintf(stderr, "tam-giza: milestone '%s' not found\n", argv[2]);
+            code = EXIT_FAIL;
+            goto out;
+        }
+        if (ms->read_only || ms->format_version > GIZA_FORMAT_VERSION) {
+            fprintf(stderr, "tam-giza: milestone '%s' uses newer format %d; "
+                            "upgrade tam-giza before editing\n",
+                    argv[2], ms->format_version);
+            code = EXIT_FORMAT;
+            goto out;
+        }
+        for (i = 3; i < (size_t)argc; i++) {
+            const char *arg = argv[i];
+            const char *val;
+            if (strcmp(arg, "--name") == 0) {
+                code = take_value(argc, argv, &i, arg, &val);
+                if (code != EXIT_OK) goto out;
+                if (val[0] == '\0') {
+                    fprintf(stderr, "tam-giza: --name needs text\n");
+                    code = EXIT_USAGE;
+                    goto out;
+                }
+                err = giza_set_str(&ms->name, val);
+            } else if (strcmp(arg, "--project") == 0) {
+                code = take_value(argc, argv, &i, arg, &val);
+                if (code != EXIT_OK) goto out;
+                if (strcmp(val, "none") == 0) {
+                    err = giza_set_str(&ms->project_id, NULL);
+                } else {
+                    const giza_project_t *p =
+                        giza_workspace_resolve_project_const(&ws, val);
+                    if (p == NULL) {
+                        fprintf(stderr, "tam-giza: project '%s' not found\n", val);
+                        code = EXIT_FAIL;
+                        goto out;
+                    }
+                    err = giza_set_str(&ms->project_id, p->id);
+                }
+            } else if (strcmp(arg, "--baseline") == 0 ||
+                       strcmp(arg, "--target") == 0) {
+                char **field = strcmp(arg, "--baseline") == 0
+                    ? &ms->baseline_date : &ms->target_date;
+                code = take_value(argc, argv, &i, arg, &val);
+                if (code != EXIT_OK) goto out;
+                if (!parse_date_opt(arg, val)) {
+                    code = EXIT_USAGE;
+                    goto out;
+                }
+                err = giza_set_str(field, strcmp(val, "none") == 0 ? NULL : val);
+            } else if (strcmp(arg, "--condition") == 0) {
+                code = take_value(argc, argv, &i, arg, &val);
+                if (code != EXIT_OK) goto out;
+                err = giza_set_str(&ms->condition,
+                                   val[0] == '\0' ? NULL : val);
+            } else if (strcmp(arg, "--status") == 0) {
+                code = take_value(argc, argv, &i, arg, &val);
+                if (code != EXIT_OK) goto out;
+                if (!giza_milestone_status_from_str(val, &ms->status)) {
+                    fprintf(stderr, "tam-giza: invalid status '%s'\n", val);
+                    code = EXIT_USAGE;
+                    goto out;
+                }
+                continue;
+            } else {
+                fprintf(stderr, "tam-giza: unknown option '%s'\n", arg);
+                code = EXIT_USAGE;
+                goto out;
+            }
+            if (err != GIZA_OK) {
+                code = err_exit(err, "set milestone field");
+                goto out;
+            }
+        }
+        ms->dirty = true;
+        err = giza_save_milestone(&ws, ms, false);
+        if (err != GIZA_OK) {
+            code = err_exit(err, "save milestone");
+            goto out;
+        }
+        printf("%s updated\n", argv[2]);
+        goto out;
+    }
+
+out:
     giza_workspace_free(&ws);
     free(path);
     return code;
@@ -920,6 +1373,22 @@ static int cmd_show(int argc, char **argv, const cli_globals_t *g) {
             }
             printf("\n");
         }
+        if (task->milestone_id) {
+            const giza_milestone_t *ms = giza_workspace_find_milestone_const(
+                &ws, task->milestone_id);
+            if (ms != NULL && ms->name != NULL) {
+                printf("milestone: %s (%s)\n", task->milestone_id, ms->name);
+            } else {
+                printf("milestone: %s (missing)\n", task->milestone_id);
+            }
+        }
+        if (task->repeat.mode != GIZA_REPEAT_NONE) {
+            char rule[32];
+
+            if (giza_repeat_to_str(&task->repeat, rule, sizeof(rule)) >= 0) {
+                printf("repeat: %s\n", rule);
+            }
+        }
         if (task->resume_note) printf("resume_note: %s\n", task->resume_note);
         printf("visibility: %s\n", giza_visibility_to_str(task->visibility));
         printf("billable: %s\n", task->billable ? "true" : "false");
@@ -963,8 +1432,33 @@ static int cmd_show(int argc, char **argv, const cli_globals_t *g) {
         const giza_project_t *p =
             giza_workspace_resolve_project_const(&ws, id);
         if (p == NULL) {
-            fprintf(stderr, "tam-giza: no task or project with ID '%s'\n", id);
-            code = EXIT_FAIL;
+            const giza_milestone_t *ms =
+                giza_workspace_find_milestone_const(&ws, id);
+            if (ms == NULL) {
+                fprintf(stderr, "tam-giza: no task, project, or milestone "
+                                "with ID '%s'\n", id);
+                code = EXIT_FAIL;
+                goto out;
+            }
+            printf("id: %s\n", ms->id);
+            printf("name: %s\n", ms->name ? ms->name : "");
+            printf("status: %s\n", giza_milestone_status_to_str(ms->status));
+            if (ms->project_id) printf("project: %s\n", ms->project_id);
+            if (ms->baseline_date) printf("baseline_date: %s\n", ms->baseline_date);
+            if (ms->target_date) printf("target_date: %s\n", ms->target_date);
+            if (ms->condition) printf("condition: %s\n", ms->condition);
+            printf("visibility: %s\n", giza_visibility_to_str(ms->visibility));
+            for (size_t j = 0; j < ms->unknown_fields.len; j++) {
+                printf("x_%s: %s\n", ms->unknown_fields.items[j].key,
+                       ms->unknown_fields.items[j].value);
+            }
+            if (ms->notes != NULL && ms->notes_len > 0) {
+                printf("---\n");
+                fwrite(ms->notes, 1, ms->notes_len, stdout);
+                if (ms->notes[ms->notes_len - 1] != '\n') {
+                    printf("\n");
+                }
+            }
             goto out;
         }
         err = giza_query_projects(&ws, today, -1, &projects);
@@ -1150,6 +1644,30 @@ static int cmd_edit(int argc, char **argv, const cli_globals_t *g) {
                 fprintf(stderr, "tam-giza: --billable expects true or false\n");
                 code = EXIT_USAGE; goto out;
             }
+        } else if (strcmp(arg, "--milestone") == 0) {
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            if (strcmp(val, "none") == 0) {
+                err = giza_set_str(&task->milestone_id, NULL);
+            } else {
+                const giza_milestone_t *ms =
+                    giza_workspace_find_milestone_const(&ws, val);
+                if (ms == NULL) {
+                    fprintf(stderr, "tam-giza: milestone '%s' not found\n", val);
+                    code = EXIT_FAIL; goto out;
+                }
+                err = giza_set_str(&task->milestone_id, ms->id);
+            }
+            if (err != GIZA_OK) { code = err_exit(err, "set milestone"); goto out; }
+        } else if (strcmp(arg, "--repeat") == 0) {
+            code = take_value(argc, argv, &i, arg, &val);
+            if (code != EXIT_OK) goto out;
+            if (strcmp(val, "none") == 0) {
+                memset(&task->repeat, 0, sizeof task->repeat);
+            } else if (!giza_repeat_from_str(val, &task->repeat)) {
+                fprintf(stderr, "tam-giza: invalid repeat rule '%s'\n", val);
+                code = EXIT_USAGE; goto out;
+            }
         } else if (strcmp(arg, "--body") == 0) {
             code = take_value(argc, argv, &i, arg, &val);
             if (code != EXIT_OK) goto out;
@@ -1165,16 +1683,42 @@ static int cmd_edit(int argc, char **argv, const cli_globals_t *g) {
         fprintf(stderr, "tam-giza: cannot read current time\n");
         code = EXIT_FAIL; goto out;
     }
-    if (state_changed) {
-        err = giza_task_set_state(task, new_state, now);
-    } else {
-        err = giza_set_str(&task->updated_at, now);
+    {
+        char successor_id[32] = "";
+
+        if (state_changed && new_state == GIZA_TASK_DONE) {
+            err = giza_task_complete_with_recurrence(&ws, task, now, today,
+                                                     successor_id);
+            if (err == GIZA_OK) {
+                /* Spawning may have reallocated ws->tasks. */
+                task = giza_workspace_find_task(&ws, id);
+                if (task == NULL) {
+                    err = GIZA_ERR_NOT_FOUND;
+                }
+            }
+        } else if (state_changed) {
+            err = giza_task_set_state(task, new_state, now);
+        } else {
+            err = giza_set_str(&task->updated_at, now);
+        }
+        if (err != GIZA_OK) { code = err_exit(err, "update task"); goto out; }
+        task->dirty = true;
+        err = giza_save_task(&ws, task, false);
+        if (err != GIZA_OK) { code = err_exit(err, "save task"); goto out; }
+        if (successor_id[0] != '\0') {
+            giza_task_t *succ = giza_workspace_find_task(&ws, successor_id);
+            if (succ != NULL) {
+                err = giza_save_task(&ws, succ, false);
+                if (err != GIZA_OK) {
+                    code = err_exit(err, "save successor task");
+                    goto out;
+                }
+            }
+            printf("%s updated\nsuccessor: %s\n", id, successor_id);
+        } else {
+            printf("%s updated\n", id);
+        }
     }
-    if (err != GIZA_OK) { code = err_exit(err, "update task"); goto out; }
-    task->dirty = true;
-    err = giza_save_task(&ws, task, false);
-    if (err != GIZA_OK) { code = err_exit(err, "save task"); goto out; }
-    printf("%s updated\n", id);
     warn_wip(&ws, task->project_id
              ? giza_workspace_resolve_project_const(&ws, task->project_id)
              : NULL);
@@ -1243,13 +1787,39 @@ static int cmd_done(int argc, char **argv, const cli_globals_t *g) {
         code = err_exit(err, "check dependents");
         goto out;
     }
-    err = giza_task_set_state(task,
-                              cancel ? GIZA_TASK_CANCELLED : GIZA_TASK_DONE,
-                              now);
-    if (err != GIZA_OK) { code = err_exit(err, "transition task"); goto out; }
-    err = giza_save_task(&ws, task, false);
-    if (err != GIZA_OK) { code = err_exit(err, "save task"); goto out; }
-    printf("%s -> %s\n", id, cancel ? "cancelled" : "done");
+    {
+        char successor_id[32] = "";
+
+        if (cancel) {
+            err = giza_task_set_state(task, GIZA_TASK_CANCELLED, now);
+        } else {
+            err = giza_task_complete_with_recurrence(&ws, task, now, today,
+                                                     successor_id);
+            if (err == GIZA_OK) {
+                /* Spawning may have reallocated ws->tasks. */
+                task = giza_workspace_find_task(&ws, id);
+                if (task == NULL) {
+                    err = GIZA_ERR_NOT_FOUND;
+                }
+            }
+        }
+        if (err != GIZA_OK) { code = err_exit(err, "transition task"); goto out; }
+        task->dirty = true;
+        err = giza_save_task(&ws, task, false);
+        if (err != GIZA_OK) { code = err_exit(err, "save task"); goto out; }
+        if (successor_id[0] != '\0') {
+            giza_task_t *succ = giza_workspace_find_task(&ws, successor_id);
+            if (succ == NULL ||
+                giza_save_task(&ws, succ, false) != GIZA_OK) {
+                code = err_exit(GIZA_ERR_IO, "save successor task");
+                goto out;
+            }
+        }
+        printf("%s -> %s\n", id, cancel ? "cancelled" : "done");
+        if (successor_id[0] != '\0') {
+            printf("successor: %s\n", successor_id);
+        }
+    }
     for (size_t i = 0; i < unblocked.len; i++) {
         printf("%s -> unblocked\n", unblocked.items[i]);
     }
@@ -1481,6 +2051,8 @@ int giza_cli_main(int argc, char **argv) {
         code = cmd_edit(sub_argc, sub, &g);
     } else if (strcmp(cmd, "done") == 0) {
         code = cmd_done(sub_argc, sub, &g);
+    } else if (strcmp(cmd, "milestone") == 0) {
+        code = cmd_milestone(sub_argc, sub, &g);
     } else if (strcmp(cmd, "check") == 0) {
         code = cmd_check(sub_argc, sub, &g);
     } else {

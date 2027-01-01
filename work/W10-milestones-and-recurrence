@@ -1,0 +1,78 @@
+W10 MILESTONES AND RECURRENCE (0.3.0)
+
+Date: 2027-01-01
+AI harness: Muse Code 1.5.5
+AI model: muse-ember-1.1
+Commits: This commit
+Continues: W9
+
+GUIDANCE
+
+  Fred: "Do the next work slice for tam-giza." (with /plan)
+  Fred: "go" (on the 0.3.0 milestones-and-recurrence plan)
+
+DONE
+
+  - Milestones end to end: GizaMilestone parse/serialize in
+    src/core/giza_format.c (unknown fields and notes preserved),
+    load/save under milestones/<id>.md in giza_store.c with the
+    same atomic writes and conflict checks as projects/tasks,
+    workspace add/find helpers, and a dated next-ID generator
+    (m-YYYYMMDD-NNNN) in giza_query.c. A new milestone's baseline
+    defaults to its first target, so forecast edits alone create
+    slip.
+  - Progress in giza_query_milestones: total/open/done/cancelled
+    over linked tasks, explicit completions (done only) vs
+    scope growth (created after baseline_date), slip_days
+    (target - baseline), and overdue for open past-target
+    milestones. workspace check now flags broken milestone links
+    on tasks and broken project links on milestones.
+  - Recurrence: tasks carry repeat: fixed/after-done <n>d|w|mo
+    (arch/data-model.md pins the semantics). Fixed cadence keeps
+    the anchor's day-of-month clamped per occurrence (Jan 31 ->
+    Feb 28 -> Mar 31, no drift), collapses missed occurrences
+    into the first cadence date strictly after completion, and
+    moves due by its offset from scheduled. giza_repeat_next
+    computes dates purely; giza_task_complete_with_recurrence
+    completes and spawns exactly one successor (fresh ID, state
+    next, title/project/tags/milestone/rule carried; blocked_by,
+    waiting_on, resume note, and body reset). Cancelling and
+    re-completing an already-done task never spawn.
+  - Surfaces: CLI `milestone add|list|show|edit`, `list
+    milestones`, --milestone/--repeat on add/edit/list, milestone
+    and repeat lines in show and list output, and successor
+    reporting from done/edit. The shared presenter seeds and
+    validates milestone/repeat in clarify/edit, shows them in
+    detail, and spawns through the same helper, so --tui (two new
+    edit prompts) and --gui (two new form rows) reach parity.
+  - Pinned the format first in arch/data-model.md and
+    arch/file-format.md, including the defaulted rules above.
+  - Bumped VERSION to 0.3.0 (installed to ~/.local/bin) and
+    recorded the slice as awaiting Fred's trial in ROADMAP, P04,
+    README, and WHATNOW.
+  - Verified: make test and make sanitize (headless Wayland
+    outside the sandbox, 0 idle wakeups), idol-check,
+    check-lua55, check-keys, and identical --tui/--gui --binds.
+    New coverage: test_core 11 groups (milestone/repeat
+    round-trips, invalid rules, store save/load), recurrence and
+    milestone cases in test_query, a full CLI scenario in
+    tests/test_cli.lua, and updated prompt counts in test_tui
+    and test_parity.
+
+FAILED
+
+  - First full run: test_tui edit flow sent the resume answer
+    into the new milestone prompt (two expected). Fixed by
+    entering through both new prompts; the same shift in
+    test_parity needed two more Enters. Test-only.
+  - First query run: my milestone sort expectation had target
+    order backwards (Feb 1 before Feb 14), and the pre-existing
+    workspace-check test sized its seen[] array for the old
+    issue-kind count. Both fixed in the tests; production
+    behaviour was as designed.
+
+HANDOFF
+
+  0.3.0 awaits Fred's trial: create a milestone, link a monthly
+  recurring task, move the target to see slip, and complete the
+  task in each mode to see exactly one successor.

@@ -400,6 +400,106 @@ test("zero-data-loss round-trip", function()
   check(has(content, body), "body whitespace survives done")
 end)
 
+test("milestones and recurrence (0.3.0)", function()
+  local ws = fresh_ws()
+  write_file(path(ws, "projects/ops.md"),
+    "format: 1\nid: p-ops\nslug: ops\nname: Operations\nstatus: active\n" ..
+    "created_at: 2026-12-01T00:00:00Z\nupdated_at: 2026-12-01T00:00:00Z\n---\nInternal ops.\n")
+
+  -- A new milestone's baseline defaults to its first target.
+  local rc, out, err = run({ "-w", ws, "--today", "2027-01-31", "milestone", "add",
+    "--project", "ops", "--name", "Quote sent", "--target", "2027-01-31",
+    "--condition", "Client confirms in writing" })
+  eq(rc, 0, "milestone add exit (stderr: " .. err .. ")")
+  local mid = out:gsub("\n$", "")
+  eq(mid, "m-20270131-0001", "generated milestone ID")
+  check(exists(path(ws, "milestones/m-20270131-0001.md")), "milestone file exists")
+  local mcontent = read_file(path(ws, "milestones/m-20270131-0001.md"))
+  check(has(mcontent, "baseline_date: 2027-01-31"), "baseline defaults to target")
+
+  -- Moving only the forecast creates slip against the preserved baseline.
+  rc, _, err = run({ "-w", ws, "milestone", "edit", mid, "--target", "2027-02-14" })
+  eq(rc, 0, "milestone edit exit (stderr: " .. err .. ")")
+  rc, out, err = run({ "-w", ws, "--today", "2027-02-20", "milestone", "show", mid })
+  eq(rc, 0, "milestone show exit (stderr: " .. err .. ")")
+  check(has(out, "slip_days: 14"), "show reports 14 days of slip")
+  check(has(out, "overdue: true"), "open past-target milestone is overdue")
+  check(has(out, "baseline_date: 2027-01-31"), "show keeps baseline")
+
+  rc, out = run({ "-w", ws, "--today", "2027-02-20", "list", "milestones", "--tsv" })
+  eq(rc, 0, "list milestones exit")
+  check(has(out, "m-20270131-0001\topen\tops\t2027-02-14\t2027-01-31\t14\t"),
+        "milestone TSV row")
+
+  -- Bad inputs are refused.
+  rc = select(1, run({ "-w", ws, "--today", "2027-01-31", "milestone", "add",
+    "--project", "nope", "--name", "X" }))
+  eq(rc, 1, "milestone add with unknown project exits 1")
+  rc = select(1, run({ "-w", ws, "--today", "2027-01-31", "milestone", "add",
+    "--project", "ops", "--name", "X", "--target", "2027-02-30" }))
+  eq(rc, 2, "milestone add with invalid date exits 2")
+
+  -- A recurring task linked to the milestone.
+  rc, out, err = run({ "-w", ws, "--today", "2027-01-31", "add",
+    "--scheduled", "2027-01-31", "--due", "2027-02-02", "--state", "next",
+    "--milestone", mid, "--repeat", "fixed 1mo", "Submit timesheet" })
+  eq(rc, 0, "recurring add exit (stderr: " .. err .. ")")
+  local tid = out:gsub("\n$", "")
+  eq(tid, "t-20270131-0001", "recurring task ID")
+
+  rc, out, err = run({ "-w", ws, "show", tid })
+  eq(rc, 0, "task show exit (stderr: " .. err .. ")")
+  check(has(out, "milestone: " .. mid .. " (Quote sent)"), "show names milestone")
+  check(has(out, "repeat: fixed 1mo"), "show prints repeat rule")
+
+  rc, out, err = run({ "-w", ws, "add", "--repeat", "whenever", "Bad rule" })
+  eq(rc, 2, "invalid repeat rule exits 2")
+  rc = select(1, run({ "-w", ws, "add", "--milestone", "m-nope", "Bad link" }))
+  eq(rc, 1, "unknown milestone exits 1")
+
+  -- Completing on the anchor date spawns the Feb 28 successor (no drift:
+  -- the following one would be Mar 31, covered by the query tests).
+  rc, out, err = run({ "-w", ws, "--today", "2027-01-31", "done", tid })
+  eq(rc, 0, "done exit (stderr: " .. err .. ")")
+  check(has(out, "successor: t-20270131-0002"), "done reports successor")
+  local succ = read_file(path(ws, "tasks/t-20270131-0002.md"))
+  check(succ ~= nil and has(succ, "scheduled: 2027-02-28"),
+        "successor scheduled Feb 28 (month-end clamp)")
+  check(succ ~= nil and has(succ, "due: 2027-03-02"), "successor due keeps offset")
+  check(succ ~= nil and has(succ, "repeat: fixed 1mo"), "successor keeps rule")
+  check(succ ~= nil and has(succ, "milestone: " .. mid), "successor keeps milestone")
+
+  -- Completing again must not spawn a second successor.
+  rc, out, err = run({ "-w", ws, "--today", "2027-01-31", "done", tid })
+  eq(rc, 0, "second done exit (stderr: " .. err .. ")")
+  check(not has(out, "successor:"), "second done spawns nothing")
+  check(not exists(path(ws, "tasks/t-20270131-0003.md")), "no third task file")
+
+  -- Cancelling a recurring task never spawns.
+  rc, out = run({ "-w", ws, "--today", "2027-01-31", "done", "t-20270131-0002",
+                  "--cancel" })
+  eq(rc, 0, "cancel exit")
+  check(not has(out, "successor:"), "cancel spawns nothing")
+  check(not exists(path(ws, "tasks/t-20270131-0003.md")), "cancel made no successor")
+
+  -- Milestone progress now counts one explicit completion.
+  rc, out = run({ "-w", ws, "--today", "2027-02-20", "milestone", "show", mid })
+  eq(rc, 0, "milestone show after done")
+  check(has(out, "done: 1"), "progress counts the completion")
+  check(has(out, "cancelled: 1"), "progress counts the cancellation separately")
+
+  -- Editing the successor's repeat off, then completing, spawns nothing.
+  rc, _, err = run({ "-w", ws, "edit", "t-20270131-0002", "--state", "next",
+                     "--repeat", "none" })
+  eq(rc, 0, "edit repeat off exit (stderr: " .. err .. ")")
+  rc, out = run({ "-w", ws, "--today", "2027-02-28", "done", "t-20270131-0002" })
+  eq(rc, 0, "done after repeat off")
+  check(not has(out, "successor:"), "repeat off spawns nothing")
+
+  rc, out = run({ "-w", ws, "check" })
+  eq(rc, 0, "check passes on the 0.3.0 workspace (stderr/out: " .. out .. ")")
+end)
+
 cleanup()
 if failures > 0 then
   io.stderr:write(string.format("%d CLI test failure(s)\n", failures))

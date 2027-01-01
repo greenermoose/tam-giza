@@ -85,6 +85,8 @@ typedef struct {
     atom_widget *e_waiting_on;
     atom_widget *e_resume;
     atom_widget *e_tags;
+    atom_widget *e_milestone;
+    atom_widget *e_repeat;
     bool         validated;
 } modal_widgets_t;
 
@@ -116,6 +118,7 @@ struct giza_gui_app {
     modal_kind_t           modal;
     modal_widgets_t        mw;
     char                  *pending_id;
+    char                  *pending_successor;
     bool                   conflict_pending;
     bool                   external_conflict_note;
     giza_ui_edit_fields_t  staged_edit;
@@ -860,16 +863,40 @@ static void do_done(giza_gui_app_t *app)
         update_chrome(app);
         return;
     }
-    if (giza_now_utc(now) != GIZA_OK ||
-        giza_task_set_state(task, GIZA_TASK_DONE, now) != GIZA_OK) {
-        set_message(app, "cannot complete %s", task->id);
-        update_chrome(app);
-        return;
+    {
+        char tid[32];
+        char successor_id[32] = "";
+
+        snprintf(tid, sizeof(tid), "%s", task->id);
+        memset(&unblocked, 0, sizeof(unblocked));
+        (void)giza_find_unblocked_by(&app->ws, tid, app->today, &unblocked);
+        if (giza_now_utc(now) != GIZA_OK ||
+            giza_task_complete_with_recurrence(&app->ws, task, now,
+                                               app->today,
+                                               successor_id) != GIZA_OK) {
+            giza_str_list_free(&unblocked);
+            set_message(app, "cannot complete %s", tid);
+            update_chrome(app);
+            return;
+        }
+        /* Spawning a successor may have reallocated ws->tasks. */
+        task = giza_workspace_find_task(&app->ws, tid);
+        if (task == NULL) {
+            giza_str_list_free(&unblocked);
+            set_message(app, "cannot complete %s", tid);
+            update_chrome(app);
+            return;
+        }
+        app->pending_successor = successor_id[0] != '\0'
+            ? xstrdup(successor_id) : NULL;
     }
-    memset(&unblocked, 0, sizeof(unblocked));
-    (void)giza_find_unblocked_by(&app->ws, task->id, app->today, &unblocked);
     task->dirty = true;
     pos = (size_t)snprintf(done, sizeof(done), "%s -> done", task->id);
+    if (app->pending_successor != NULL && pos < sizeof(done) - 1) {
+        int n = snprintf(done + pos, sizeof(done) - pos, "; successor %s",
+                         app->pending_successor);
+        if (n > 0) pos += (size_t)n;
+    }
     for (size_t i = 0; i < unblocked.len && pos < sizeof(done) - 1; i++) {
         int n = snprintf(done + pos, sizeof(done) - pos, "%s%s",
                          i == 0 ? "; unblocked: " : ", ",
@@ -878,8 +905,17 @@ static void do_done(giza_gui_app_t *app)
     }
     giza_str_list_free(&unblocked);
     project = giza_ui_task_project(&app->ws, task);
-    if (save_task(app, task) == 0)
+    if (save_task(app, task) == 0) {
+        if (app->pending_successor != NULL) {
+            giza_task_t *succ = giza_workspace_find_task(
+                &app->ws, app->pending_successor);
+            if (succ != NULL)
+                (void)save_task(app, succ);
+        }
         after_saved(app, done, project);
+    }
+    free(app->pending_successor);
+    app->pending_successor = NULL;
 }
 
 static void on_modal_cancel_btn(atom_widget *btn, void *data)
@@ -986,6 +1022,8 @@ static void on_edit_submit(atom_widget *w, void *data)
     f.waiting_on = xstrdup(atom_entry_text_get(app->mw.e_waiting_on));
     f.resume = xstrdup(atom_entry_text_get(app->mw.e_resume));
     f.tags = xstrdup(atom_entry_text_get(app->mw.e_tags));
+    f.milestone = xstrdup(atom_entry_text_get(app->mw.e_milestone));
+    f.repeat = xstrdup(atom_entry_text_get(app->mw.e_repeat));
 
     if (task == NULL) {
         giza_ui_edit_free(&f);
@@ -993,10 +1031,18 @@ static void on_edit_submit(atom_widget *w, void *data)
         return;
     }
     /* Validate without mutating task until dialog closes cleanly. */
-    if (!giza_ui_apply_edit(&app->ws, task, &f, err, sizeof(err))) {
-        giza_ui_edit_free(&f);
-        atom_label_text_set(app->mw.err_label, err);
-        return;
+    {
+        char successor_id[32] = "";
+
+        if (!giza_ui_apply_edit_ex(&app->ws, task, &f, err, sizeof(err),
+                                   successor_id)) {
+            giza_ui_edit_free(&f);
+            atom_label_text_set(app->mw.err_label, err);
+            return;
+        }
+        free(app->pending_successor);
+        app->pending_successor = successor_id[0] != '\0'
+            ? xstrdup(successor_id) : NULL;
     }
     giza_ui_edit_free(&f);
     app->mw.validated = true;
@@ -1019,6 +1065,12 @@ static void on_edit_finish(atom_widget *owner, bool accepted, void *data)
         snprintf(done, sizeof(done), "%s updated", task->id);
         int rc = save_task(app, task);
         if (rc == 0) {
+            if (app->pending_successor != NULL) {
+                giza_task_t *succ = giza_workspace_find_task(
+                    &app->ws, app->pending_successor);
+                if (succ != NULL)
+                    (void)save_task(app, succ);
+            }
             free(app->pending_id);
             app->pending_id = NULL;
             after_saved(app, done, proj);
@@ -1031,6 +1083,8 @@ static void on_edit_finish(atom_widget *owner, bool accepted, void *data)
         app->pending_id = NULL;
         app->external_conflict_note = false;
     }
+    free(app->pending_successor);
+    app->pending_successor = NULL;
     sync_mode_visibility(app);
 }
 
@@ -1078,6 +1132,10 @@ static void open_edit_modal(giza_gui_app_t *app)
     app->mw.e_waiting_on = add_form_row(body, "Waiting on", seed.waiting_on, "person or reason");
     app->mw.e_resume = add_form_row(body, "Resume note", seed.resume, "one-line cue");
     app->mw.e_tags = add_form_row(body, "Tags", seed.tags, "comma separated");
+    app->mw.e_milestone = add_form_row(body, "Milestone", seed.milestone,
+                                       "milestone ID or blank");
+    app->mw.e_repeat = add_form_row(body, "Repeat", seed.repeat,
+                                    "fixed 1mo / after-done 7d, or blank");
     giza_ui_edit_free(&seed);
 
     err = atom_label_add(body, "");
@@ -1093,6 +1151,7 @@ static void open_edit_modal(giza_gui_app_t *app)
     atom_on(cancel, ATOM_CLICKED, on_modal_cancel_btn, app);
     atom_on(ok, ATOM_CLICKED, on_edit_submit, app);
     atom_on(app->mw.e_tags, ATOM_ACTIVATED, on_edit_submit, app);
+    atom_on(app->mw.e_repeat, ATOM_ACTIVATED, on_edit_submit, app);
     atom_dialog_open(body, app->mw.e_state);
 }
 
@@ -1998,6 +2057,7 @@ void giza_gui_app_free(giza_gui_app_t *app)
     giza_project_list_free(&app->projects);
     giza_ui_detail_free(&app->detail_lines);
     giza_ui_edit_free(&app->staged_edit);
+    free(app->pending_successor);
     free(app->staged_text);
     free(app->pending_id);
     free(app->selected_id);
@@ -2128,15 +2188,40 @@ int giza_gui_app_edit_fields(giza_gui_app_t *app,
     f.waiting_on = xstrdup(waiting_on);
     f.resume = xstrdup(resume);
     f.tags = xstrdup(tags);
-    if (!giza_ui_apply_edit(&app->ws, task, &f, err, sizeof(err))) {
-        giza_ui_edit_free(&f);
-        set_message(app, "%s", err);
-        update_chrome(app);
-        return -1;
+    /* This driver has no milestone/repeat fields: keep the task's. */
+    f.milestone = xstrdup(task != NULL ? task->milestone_id : NULL);
+    f.repeat = xstrdup("");
+    if (task != NULL && task->repeat.mode != GIZA_REPEAT_NONE) {
+        char rule[32];
+
+        if (giza_repeat_to_str(&task->repeat, rule, sizeof(rule)) >= 0) {
+            free(f.repeat);
+            f.repeat = xstrdup(rule);
+        }
     }
-    giza_ui_edit_free(&f);
-    snprintf(done, sizeof(done), "%s updated", task->id);
-    rc = save_task(app, task);
+    {
+        char successor_id[32] = "";
+
+        if (!giza_ui_apply_edit_ex(&app->ws, task, &f, err, sizeof(err),
+                                   successor_id)) {
+            giza_ui_edit_free(&f);
+            set_message(app, "%s", err);
+            update_chrome(app);
+            return -1;
+        }
+        giza_ui_edit_free(&f);
+        /* Spawning a successor may have reallocated ws->tasks. */
+        task = selected_task(app);
+        if (task == NULL) return -1;
+        snprintf(done, sizeof(done), "%s updated", task->id);
+        rc = save_task(app, task);
+        if (rc == 0 && successor_id[0] != '\0') {
+            giza_task_t *succ =
+                giza_workspace_find_task(&app->ws, successor_id);
+            if (succ != NULL)
+                rc = save_task(app, succ);
+        }
+    }
     if (rc == 0)
         after_saved(app, done, giza_ui_task_project(&app->ws, task));
     return rc;

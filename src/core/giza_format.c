@@ -740,6 +740,20 @@ giza_err_t giza_parse_task(const char *text, size_t len,
                     goto fail;
                 }
             }
+        } else if (tam_sv_eq_cstr(k, "repeat")) {
+            char *tmp = NULL;
+
+            err = sv_to_cstr(tam_sv_trim(v), &tmp);
+            if (err != GIZA_OK) {
+                goto fail;
+            }
+            if (!giza_repeat_from_str(tmp, &task->repeat)) {
+                free(tmp);
+                set_perr(perr, lineno, "invalid repeat rule");
+                err = GIZA_ERR_PARSE;
+                goto fail;
+            }
+            free(tmp);
         } else if (tam_sv_eq_cstr(k, "visibility")) {
             char *tmp = NULL;
             bool ok;
@@ -859,6 +873,13 @@ giza_err_t giza_format_task(const giza_task_t *task,
     s = append_kv(s, "resume_note", task->resume_note);
     s = append_kv(s, "assignee", task->assignee);
     s = append_kv(s, "milestone", task->milestone_id);
+    if (task->repeat.mode != GIZA_REPEAT_NONE) {
+        char rule[32];
+
+        if (giza_repeat_to_str(&task->repeat, rule, sizeof rule) >= 0) {
+            s = append_kv(s, "repeat", rule);
+        }
+    }
     if (task->visibility != GIZA_VISIBILITY_PRIVATE) {
         s = append_kv(s, "visibility", giza_visibility_to_str(task->visibility));
     }
@@ -870,5 +891,209 @@ giza_err_t giza_format_task(const giza_task_t *task,
     s = append_kv(s, "completed_at", task->completed_at);
     s = append_unknown_fields(s, &task->unknown_fields);
     s = append_body(s, task->body, task->body_len);
+    return finish_tam_str(s, out, out_len);
+}
+
+giza_err_t giza_parse_milestone(const char *text, size_t len,
+                                giza_milestone_t *ms,
+                                giza_parse_err_t *perr) {
+    tam_sv_t rest;
+    tam_sv_t line;
+    size_t lineno = 0;
+    giza_err_t err = GIZA_OK;
+
+    if (ms == NULL || (text == NULL && len > 0)) {
+        set_perr(perr, 0, "invalid argument");
+        return GIZA_ERR_INVALID;
+    }
+    if (has_nul_byte(text, len)) {
+        set_perr(perr, 0, "embedded NUL byte in milestone file");
+        return GIZA_ERR_PARSE;
+    }
+
+    rest = tam_sv_from_parts(text, len);
+    while (tam_sv_next_line(&rest, &line)) {
+        tam_sv_t trimmed = tam_sv_trim(line);
+        tam_sv_t k;
+        tam_sv_t v;
+
+        lineno++;
+        if (tam_sv_eq_cstr(line, "---")) {
+            err = giza_set_str_len(&ms->notes, &ms->notes_len,
+                                   rest.ptr, rest.len);
+            if (err != GIZA_OK) {
+                set_perr(perr, lineno, "out of memory");
+                goto fail;
+            }
+            break;
+        }
+        if (trimmed.len == 0 || trimmed.ptr[0] == '#') {
+            continue;
+        }
+        if (!split_kv_line(line, &k, &v)) {
+            set_perr(perr, lineno, "malformed key: value line in milestone");
+            err = GIZA_ERR_PARSE;
+            goto fail;
+        }
+        if (tam_sv_eq_cstr(k, "format")) {
+            int fmt = 0;
+
+            if (!parse_nonneg_int(tam_sv_trim(v), &fmt) || fmt < 1) {
+                set_perr(perr, lineno, "invalid format version");
+                err = GIZA_ERR_PARSE;
+                goto fail;
+            }
+            ms->format_version = fmt;
+            if (fmt > GIZA_FORMAT_VERSION) {
+                ms->read_only = true;
+            }
+        } else if (tam_sv_eq_cstr(k, "id")) {
+            err = sv_to_cstr(tam_sv_trim(v), &ms->id);
+            if (err != GIZA_OK) {
+                goto fail;
+            }
+            if (!giza_valid_id(ms->id)) {
+                set_perr(perr, lineno, "invalid milestone id");
+                err = GIZA_ERR_PARSE;
+                goto fail;
+            }
+        } else if (tam_sv_eq_cstr(k, "project") ||
+                   tam_sv_eq_cstr(k, "project_id")) {
+            tam_sv_t tv = tam_sv_trim(v);
+
+            if (tv.len > 0) {
+                err = sv_to_cstr(tv, &ms->project_id);
+                if (err != GIZA_OK) {
+                    goto fail;
+                }
+                if (!giza_valid_id(ms->project_id)) {
+                    set_perr(perr, lineno, "invalid project id");
+                    err = GIZA_ERR_PARSE;
+                    goto fail;
+                }
+            }
+        } else if (tam_sv_eq_cstr(k, "name")) {
+            err = sv_to_cstr(v, &ms->name);
+            if (err != GIZA_OK) {
+                goto fail;
+            }
+        } else if (tam_sv_eq_cstr(k, "baseline_date")) {
+            tam_sv_t tv = tam_sv_trim(v);
+
+            if (tv.len > 0) {
+                err = sv_to_cstr(tv, &ms->baseline_date);
+                if (err != GIZA_OK) {
+                    goto fail;
+                }
+                if (!giza_valid_date(ms->baseline_date)) {
+                    set_perr(perr, lineno, "invalid baseline_date");
+                    err = GIZA_ERR_PARSE;
+                    goto fail;
+                }
+            }
+        } else if (tam_sv_eq_cstr(k, "target_date")) {
+            tam_sv_t tv = tam_sv_trim(v);
+
+            if (tv.len > 0) {
+                err = sv_to_cstr(tv, &ms->target_date);
+                if (err != GIZA_OK) {
+                    goto fail;
+                }
+                if (!giza_valid_date(ms->target_date)) {
+                    set_perr(perr, lineno, "invalid target_date");
+                    err = GIZA_ERR_PARSE;
+                    goto fail;
+                }
+            }
+        } else if (tam_sv_eq_cstr(k, "condition")) {
+            err = sv_to_cstr(v, &ms->condition);
+            if (err != GIZA_OK) {
+                goto fail;
+            }
+        } else if (tam_sv_eq_cstr(k, "status")) {
+            char *tmp = NULL;
+            bool ok;
+
+            err = sv_to_cstr(tam_sv_trim(v), &tmp);
+            if (err != GIZA_OK) {
+                goto fail;
+            }
+            ok = giza_milestone_status_from_str(tmp, &ms->status);
+            free(tmp);
+            if (!ok) {
+                set_perr(perr, lineno, "invalid milestone status");
+                err = GIZA_ERR_PARSE;
+                goto fail;
+            }
+        } else if (tam_sv_eq_cstr(k, "visibility")) {
+            char *tmp = NULL;
+            bool ok;
+
+            err = sv_to_cstr(tam_sv_trim(v), &tmp);
+            if (err != GIZA_OK) {
+                goto fail;
+            }
+            ok = giza_visibility_from_str(tmp, &ms->visibility);
+            free(tmp);
+            if (!ok) {
+                set_perr(perr, lineno, "invalid visibility");
+                err = GIZA_ERR_PARSE;
+                goto fail;
+            }
+        } else {
+            err = giza_kv_list_push(&ms->unknown_fields,
+                                    k.ptr, k.len, v.ptr, v.len);
+            if (err != GIZA_OK) {
+                set_perr(perr, lineno, "out of memory");
+                goto fail;
+            }
+        }
+    }
+
+    if (ms->id == NULL || ms->name == NULL || ms->name[0] == '\0') {
+        set_perr(perr, 0, "milestone missing required id or name");
+        err = GIZA_ERR_PARSE;
+        goto fail;
+    }
+    return GIZA_OK;
+
+fail:
+    giza_milestone_free(ms);
+    giza_milestone_init(ms);
+    return err;
+}
+
+giza_err_t giza_format_milestone(const giza_milestone_t *ms,
+                                 char **out, size_t *out_len) {
+    tam_str_t s;
+
+    if (ms == NULL || out == NULL) {
+        return GIZA_ERR_INVALID;
+    }
+    if (ms->read_only || ms->format_version > GIZA_FORMAT_VERSION) {
+        return GIZA_ERR_UNSUPPORTED_FORMAT;
+    }
+    if (ms->id == NULL || ms->name == NULL) {
+        return GIZA_ERR_INVALID;
+    }
+
+    s = tam_str_new("");
+    if (s == NULL) {
+        return GIZA_ERR_NOMEM;
+    }
+    s = append_kv_int(s, "format",
+                      ms->format_version > 0 ? ms->format_version : GIZA_FORMAT_VERSION);
+    s = append_kv(s, "id", ms->id);
+    s = append_kv(s, "project", ms->project_id);
+    s = append_kv(s, "name", ms->name);
+    s = append_kv(s, "baseline_date", ms->baseline_date);
+    s = append_kv(s, "target_date", ms->target_date);
+    s = append_kv(s, "condition", ms->condition);
+    s = append_kv(s, "status", giza_milestone_status_to_str(ms->status));
+    if (ms->visibility != GIZA_VISIBILITY_PRIVATE) {
+        s = append_kv(s, "visibility", giza_visibility_to_str(ms->visibility));
+    }
+    s = append_unknown_fields(s, &ms->unknown_fields);
+    s = append_body(s, ms->notes, ms->notes_len);
     return finish_tam_str(s, out, out_len);
 }

@@ -382,7 +382,7 @@ int main(void)
     CHECK(tam_tui_modal(s.tui) == TAM_TUI_MODAL_PROMPT);
     send(&s, "\013"); /* Ctrl+K: clear the line */
     send(&s, "next\r");
-    enter_n(&s, 8);
+    enter_n(&s, 10); /* project..tags, then milestone and repeat */
     CHECK(disk_state_by_title(dir, "Renew the harbour insurance") ==
           GIZA_TASK_NEXT);
     send(&s, "\0333");

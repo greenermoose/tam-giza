@@ -41,6 +41,7 @@ const char *giza_issue_kind_to_str(giza_issue_kind_t kind) {
     case GIZA_ISSUE_CYCLE:            return "dependency cycle";
     case GIZA_ISSUE_BROKEN_BLOCKER:   return "broken blocked_by link";
     case GIZA_ISSUE_BROKEN_PROJECT:   return "broken project link";
+    case GIZA_ISSUE_BROKEN_MILESTONE: return "broken milestone link";
     case GIZA_ISSUE_ARCHIVED_OPEN:    return "open archived task";
     default:                          return "issue";
     }
@@ -211,6 +212,52 @@ giza_err_t giza_workspace_next_task_id(const giza_workspace_t *ws,
         return GIZA_ERR_INVALID;
     }
     snprintf(buf, 32, "t-%c%c%c%c%c%c%c%c-%04u",
+             date_ymd[0], date_ymd[1], date_ymd[2], date_ymd[3],
+             date_ymd[5], date_ymd[6], date_ymd[8], date_ymd[9],
+             max_seq + 1u);
+    return GIZA_OK;
+}
+
+giza_err_t giza_workspace_next_milestone_id(const giza_workspace_t *ws,
+                                            const char *date_ymd,
+                                            char buf[32]) {
+    char prefix[16];
+    unsigned max_seq = 0;
+
+    if (ws == NULL || !giza_valid_date(date_ymd) || buf == NULL) {
+        return GIZA_ERR_INVALID;
+    }
+    snprintf(prefix, sizeof prefix, "m-%c%c%c%c%c%c%c%c-",
+             date_ymd[0], date_ymd[1], date_ymd[2], date_ymd[3],
+             date_ymd[5], date_ymd[6], date_ymd[8], date_ymd[9]);
+    size_t plen = strlen(prefix);
+
+    for (size_t i = 0; i < ws->milestones_len; i++) {
+        const char *id = ws->milestones[i].id;
+        if (id == NULL || strncmp(id, prefix, plen) != 0) {
+            continue;
+        }
+        const char *p = id + plen;
+        if (strlen(p) != 4) {
+            continue;
+        }
+        unsigned seq = 0;
+        bool digits = true;
+        for (size_t k = 0; k < 4; k++) {
+            if (p[k] < '0' || p[k] > '9') {
+                digits = false;
+                break;
+            }
+            seq = seq * 10 + (unsigned)(p[k] - '0');
+        }
+        if (digits && seq > max_seq) {
+            max_seq = seq;
+        }
+    }
+    if (max_seq >= 9999u) {
+        return GIZA_ERR_INVALID;
+    }
+    snprintf(buf, 32, "m-%c%c%c%c%c%c%c%c-%04u",
              date_ymd[0], date_ymd[1], date_ymd[2], date_ymd[3],
              date_ymd[5], date_ymd[6], date_ymd[8], date_ymd[9],
              max_seq + 1u);
@@ -436,6 +483,12 @@ static bool matches_filter(const giza_workspace_t *ws,
             return false;
         }
     }
+    if (filter->milestone_id != NULL && filter->milestone_id[0] != '\0') {
+        if (t->milestone_id == NULL ||
+            strcmp(t->milestone_id, filter->milestone_id) != 0) {
+            return false;
+        }
+    }
     if (filter->tag != NULL && filter->tag[0] != '\0') {
         bool found = false;
         for (size_t i = 0; i < t->tags.len; i++) {
@@ -458,7 +511,16 @@ static bool matches_filter(const giza_workspace_t *ws,
                      ascii_contains_ci(t->waiting_on, q) ||
                      ascii_contains_ci(t->resume_note, q) ||
                      ascii_contains_ci(t->body, q) ||
-                     ascii_contains_ci(t->assignee, q);
+                     ascii_contains_ci(t->assignee, q) ||
+                     ascii_contains_ci(t->milestone_id, q);
+        if (!found && t->milestone_id != NULL) {
+            const giza_milestone_t *ms =
+                giza_workspace_find_milestone_const(ws, t->milestone_id);
+            if (ms != NULL) {
+                found = ascii_contains_ci(ms->name, q) ||
+                        ascii_contains_ci(ms->condition, q);
+            }
+        }
         if (!found && proj != NULL) {
             found = ascii_contains_ci(proj->id, q) ||
                     ascii_contains_ci(proj->slug, q) ||
@@ -810,6 +872,23 @@ giza_err_t giza_workspace_check(const giza_workspace_t *ws, const char *today,
             if (err != GIZA_OK) goto fail;
         }
     }
+    for (size_t i = 0; i < ws->milestones_len; i++) {
+        const giza_milestone_t *ms = &ws->milestones[i];
+        if (ms->read_only || ms->format_version > GIZA_FORMAT_VERSION) {
+            snprintf(detail, sizeof detail,
+                     "milestone uses format %d (supported: %d)",
+                     ms->format_version, GIZA_FORMAT_VERSION);
+            err = add_issue(&report, GIZA_ISSUE_READ_ONLY_FORMAT, ms->id, detail);
+            if (err != GIZA_OK) goto fail;
+        }
+        if (ms->project_id != NULL && ms->project_id[0] != '\0' &&
+            giza_workspace_find_project_const(ws, ms->project_id) == NULL) {
+            snprintf(detail, sizeof detail, "project '%s' not found",
+                     ms->project_id);
+            err = add_issue(&report, GIZA_ISSUE_BROKEN_PROJECT, ms->id, detail);
+            if (err != GIZA_OK) goto fail;
+        }
+    }
     for (size_t i = 0; i < ws->tasks_len; i++) {
         const giza_task_t *t = &ws->tasks[i];
         if (t->read_only || t->format_version > GIZA_FORMAT_VERSION) {
@@ -831,6 +910,13 @@ giza_err_t giza_workspace_check(const giza_workspace_t *ws, const char *today,
             snprintf(detail, sizeof detail, "project '%s' not found",
                      t->project_id);
             err = add_issue(&report, GIZA_ISSUE_BROKEN_PROJECT, t->id, detail);
+            if (err != GIZA_OK) goto fail;
+        }
+        if (t->milestone_id != NULL && t->milestone_id[0] != '\0' &&
+            giza_workspace_find_milestone_const(ws, t->milestone_id) == NULL) {
+            snprintf(detail, sizeof detail, "milestone '%s' not found",
+                     t->milestone_id);
+            err = add_issue(&report, GIZA_ISSUE_BROKEN_MILESTONE, t->id, detail);
             if (err != GIZA_OK) goto fail;
         }
         for (size_t j = 0; j < t->blocked_by.len; j++) {
@@ -856,4 +942,268 @@ giza_err_t giza_workspace_check(const giza_workspace_t *ws, const char *today,
 fail:
     giza_check_report_free(&report);
     return err;
+}
+
+/* ------------------------- recurrence (0.3.0) ------------------------- */
+
+static bool format_ymd(tam_date_t d, char buf[11]) {
+    if (!tam_date_valid(d) || d.year < 0 || d.year > 9999) {
+        return false;
+    }
+    snprintf(buf, 11, "%04lld-%02d-%02d",
+             (long long)d.year, d.month, d.day);
+    return true;
+}
+
+/* anchor + k whole intervals; month arithmetic re-clamps from the
+ * anchor's day each call, so Jan 31 + 2mo is Mar 31, not Mar 28. */
+static bool add_interval(tam_date_t anchor, const giza_repeat_t *repeat,
+                         int64_t k, tam_date_t *out) {
+    if (repeat->unit == 'm') {
+        return tam_date_add_months(anchor, (int64_t)repeat->count * k,
+                                   out) == 0;
+    }
+    int64_t step = (int64_t)repeat->count * (repeat->unit == 'w' ? 7 : 1);
+    return tam_date_add_days(anchor, step * k, out) == 0;
+}
+
+giza_err_t giza_repeat_next(const giza_task_t *task,
+                            const char *completed_date,
+                            char scheduled_out[11], char due_out[11]) {
+    tam_date_t completed, anchor, next;
+    const char *anchor_str;
+    bool has_scheduled;
+
+    if (task == NULL || scheduled_out == NULL || due_out == NULL ||
+        !giza_valid_date(completed_date) ||
+        task->repeat.mode == GIZA_REPEAT_NONE || task->repeat.count < 1 ||
+        (task->repeat.unit != 'd' && task->repeat.unit != 'w' &&
+         task->repeat.unit != 'm')) {
+        return GIZA_ERR_INVALID;
+    }
+    scheduled_out[0] = '\0';
+    due_out[0] = '\0';
+    has_scheduled = task->scheduled != NULL && task->scheduled[0] != '\0';
+    anchor_str = has_scheduled ? task->scheduled : task->due;
+    if (anchor_str == NULL || anchor_str[0] == '\0' ||
+        !parse_ymd(anchor_str, &anchor) || !parse_ymd(completed_date, &completed)) {
+        return GIZA_ERR_INVALID;
+    }
+
+    if (task->repeat.mode == GIZA_REPEAT_AFTER_DONE) {
+        if (!add_interval(completed, &task->repeat, 1, &next)) {
+            return GIZA_ERR_INVALID;
+        }
+    } else {
+        int64_t k;
+        bool found = false;
+
+        for (k = 0; k <= 200000; k++) {
+            if (!add_interval(anchor, &task->repeat, k, &next)) {
+                return GIZA_ERR_INVALID;
+            }
+            if (tam_date_cmp(next, completed) > 0) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            return GIZA_ERR_INVALID;
+        }
+    }
+
+    if (has_scheduled) {
+        if (!format_ymd(next, scheduled_out)) {
+            return GIZA_ERR_INVALID;
+        }
+        if (task->due != NULL && task->due[0] != '\0') {
+            tam_date_t due, shifted;
+            int64_t offset;
+
+            if (!parse_ymd(task->due, &due) ||
+                tam_date_diff_days(due, anchor, &offset) != 0 ||
+                tam_date_add_days(next, offset, &shifted) != 0 ||
+                !format_ymd(shifted, due_out)) {
+                scheduled_out[0] = '\0';
+                return GIZA_ERR_INVALID;
+            }
+        }
+    } else if (!format_ymd(next, due_out)) {
+        return GIZA_ERR_INVALID;
+    }
+    return GIZA_OK;
+}
+
+giza_err_t giza_task_complete_with_recurrence(giza_workspace_t *ws,
+                                              giza_task_t *task,
+                                              const char *now_utc,
+                                              const char *today,
+                                              char successor_id[32]) {
+    char next_scheduled[11] = "";
+    char next_due[11] = "";
+    bool was_open, recur;
+    giza_task_t succ;
+    char idbuf[32];
+    giza_err_t err;
+
+    if (ws == NULL || task == NULL || !giza_valid_timestamp(now_utc) ||
+        !giza_valid_date(today)) {
+        return GIZA_ERR_INVALID;
+    }
+    if (successor_id != NULL) {
+        successor_id[0] = '\0';
+    }
+    was_open = giza_task_is_open(task);
+    recur = was_open && task->repeat.mode != GIZA_REPEAT_NONE;
+    if (recur) {
+        err = giza_repeat_next(task, today, next_scheduled, next_due);
+        if (err != GIZA_OK) {
+            return err;
+        }
+    }
+    err = giza_task_set_state(task, GIZA_TASK_DONE, now_utc);
+    if (err != GIZA_OK || !recur) {
+        return err;
+    }
+
+    err = giza_workspace_next_task_id(ws, today, idbuf);
+    if (err != GIZA_OK) {
+        return err;
+    }
+    giza_task_init(&succ);
+    succ.state = GIZA_TASK_NEXT;
+    succ.priority = task->priority;
+    succ.repeat = task->repeat;
+    succ.visibility = task->visibility;
+    succ.billable = task->billable;
+    succ.dirty = true;
+    err = giza_set_str(&succ.id, idbuf);
+    if (err == GIZA_OK) err = giza_set_str(&succ.title, task->title);
+    if (err == GIZA_OK) err = giza_set_str(&succ.project_id, task->project_id);
+    if (err == GIZA_OK) err = giza_set_str(&succ.milestone_id, task->milestone_id);
+    if (err == GIZA_OK) err = giza_set_str(&succ.assignee, task->assignee);
+    if (err == GIZA_OK && next_scheduled[0] != '\0') {
+        err = giza_set_str(&succ.scheduled, next_scheduled);
+    }
+    if (err == GIZA_OK && next_due[0] != '\0') {
+        err = giza_set_str(&succ.due, next_due);
+    }
+    if (err == GIZA_OK) err = giza_set_str(&succ.created_at, now_utc);
+    if (err == GIZA_OK) err = giza_set_str(&succ.updated_at, now_utc);
+    for (size_t i = 0; err == GIZA_OK && i < task->tags.len; i++) {
+        err = giza_str_list_push(&succ.tags, task->tags.items[i],
+                                 strlen(task->tags.items[i]));
+    }
+    if (err == GIZA_OK) {
+        err = giza_workspace_add_task(ws, &succ, NULL);
+    }
+    if (err != GIZA_OK) {
+        giza_task_free(&succ);
+        return err;
+    }
+    if (successor_id != NULL) {
+        snprintf(successor_id, 32, "%s", idbuf);
+    }
+    return GIZA_OK;
+}
+
+/* ------------------------- milestones (0.3.0) ------------------------- */
+
+static int cmp_milestone_row(const void *pa, const void *pb) {
+    const giza_milestone_row_t *a = pa;
+    const giza_milestone_row_t *b = pb;
+    int c = cmp_date_str(a->milestone->target_date,
+                         b->milestone->target_date);
+
+    if (c != 0) {
+        return c;
+    }
+    return cmp_id(a->milestone->id, b->milestone->id);
+}
+
+giza_err_t giza_query_milestones(const giza_workspace_t *ws,
+                                 const char *today,
+                                 giza_milestone_list_t *out) {
+    giza_milestone_list_t list;
+
+    if (ws == NULL || !giza_valid_date(today) || out == NULL) {
+        return GIZA_ERR_INVALID;
+    }
+    memset(&list, 0, sizeof list);
+
+    for (size_t m = 0; m < ws->milestones_len; m++) {
+        const giza_milestone_t *ms = &ws->milestones[m];
+        giza_milestone_row_t row;
+        tam_date_t baseline, target;
+
+        memset(&row, 0, sizeof row);
+        row.milestone = ms;
+        row.project = ms->project_id != NULL
+            ? giza_workspace_find_project_const(ws, ms->project_id) : NULL;
+        if (ms->baseline_date != NULL && ms->target_date != NULL &&
+            parse_ymd(ms->baseline_date, &baseline) &&
+            parse_ymd(ms->target_date, &target) &&
+            tam_date_diff_days(target, baseline, &row.slip_days) == 0) {
+            row.has_slip = true;
+        }
+        row.overdue = ms->status == GIZA_MILESTONE_OPEN &&
+                      ms->target_date != NULL && ms->target_date[0] != '\0' &&
+                      cmp_date_str(ms->target_date, today) < 0;
+        for (size_t t = 0; t < ws->tasks_len; t++) {
+            const giza_task_t *task = &ws->tasks[t];
+            bool growth = false;
+
+            if (task->milestone_id == NULL || ms->id == NULL ||
+                strcmp(task->milestone_id, ms->id) != 0) {
+                continue;
+            }
+            row.total_count++;
+            if (giza_task_is_open(task)) {
+                row.open_count++;
+            } else if (task->state == GIZA_TASK_DONE) {
+                row.done_count++;
+            } else {
+                row.cancelled_count++;
+            }
+            if (ms->baseline_date != NULL && task->created_at != NULL &&
+                strlen(task->created_at) >= 10) {
+                char created[11];
+
+                memcpy(created, task->created_at, 10);
+                created[10] = '\0';
+                if (giza_valid_date(created) &&
+                    cmp_date_str(created, ms->baseline_date) > 0) {
+                    growth = true;
+                }
+            }
+            if (growth) {
+                row.growth_count++;
+            } else {
+                row.baseline_count++;
+            }
+        }
+        if (list.len == list.cap) {
+            void *grown = grow_array(list.items, list.len, sizeof *list.items);
+            if (grown == NULL) {
+                giza_milestone_list_free(&list);
+                return GIZA_ERR_NOMEM;
+            }
+            list.items = grown;
+            list.cap = list.cap == 0 ? 8 : list.cap * 2;
+        }
+        list.items[list.len++] = row;
+    }
+    if (list.len > 1) {
+        qsort(list.items, list.len, sizeof *list.items, cmp_milestone_row);
+    }
+    *out = list;
+    return GIZA_OK;
+}
+
+void giza_milestone_list_free(giza_milestone_list_t *list) {
+    if (list == NULL) {
+        return;
+    }
+    free(list->items);
+    memset(list, 0, sizeof *list);
 }

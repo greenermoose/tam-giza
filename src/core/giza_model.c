@@ -198,6 +198,67 @@ const char *giza_milestone_status_to_str(giza_milestone_status_t status) {
     return "open";
 }
 
+bool giza_repeat_from_str(const char *s, giza_repeat_t *out) {
+    giza_repeat_mode_t mode;
+    const char *p;
+    long count = 0;
+    char unit;
+
+    if (s == NULL || out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof *out);
+    if (strncmp(s, "fixed ", 6) == 0) {
+        mode = GIZA_REPEAT_FIXED;
+        p = s + 6;
+    } else if (strncmp(s, "after-done ", 11) == 0) {
+        mode = GIZA_REPEAT_AFTER_DONE;
+        p = s + 11;
+    } else {
+        return false;
+    }
+    if (*p < '1' || *p > '9') {
+        return false;
+    }
+    while (*p >= '0' && *p <= '9') {
+        count = count * 10 + (*p - '0');
+        if (count > 9999) {
+            return false;
+        }
+        p++;
+    }
+    if (strcmp(p, "d") == 0) {
+        unit = 'd';
+    } else if (strcmp(p, "w") == 0) {
+        unit = 'w';
+    } else if (strcmp(p, "mo") == 0) {
+        unit = 'm';
+    } else {
+        return false;
+    }
+    out->mode = mode;
+    out->count = (int)count;
+    out->unit = unit;
+    return true;
+}
+
+int giza_repeat_to_str(const giza_repeat_t *repeat, char *buf, size_t cap) {
+    const char *mode;
+
+    if (repeat == NULL || buf == NULL || cap == 0 ||
+        repeat->mode == GIZA_REPEAT_NONE || repeat->count < 1) {
+        return -1;
+    }
+    mode = (repeat->mode == GIZA_REPEAT_FIXED) ? "fixed" : "after-done";
+    if (repeat->unit == 'm') {
+        return snprintf(buf, cap, "%s %dmo", mode, repeat->count);
+    }
+    if (repeat->unit != 'd' && repeat->unit != 'w') {
+        return -1;
+    }
+    return snprintf(buf, cap, "%s %d%c", mode, repeat->count, repeat->unit);
+}
+
 bool giza_milestone_status_from_str(const char *s, giza_milestone_status_t *out) {
     if (s == NULL || out == NULL) {
         return false;
@@ -469,6 +530,16 @@ void giza_task_free(giza_task_t *task) {
     memset(task, 0, sizeof *task);
 }
 
+void giza_milestone_init(giza_milestone_t *ms) {
+    if (ms == NULL) {
+        return;
+    }
+    memset(ms, 0, sizeof *ms);
+    ms->format_version = GIZA_FORMAT_VERSION;
+    ms->status = GIZA_MILESTONE_OPEN;
+    ms->visibility = GIZA_VISIBILITY_PRIVATE;
+}
+
 void giza_milestone_free(giza_milestone_t *ms) {
     if (ms == NULL) {
         return;
@@ -481,6 +552,7 @@ void giza_milestone_free(giza_milestone_t *ms) {
     free(ms->condition);
     giza_kv_list_free(&ms->unknown_fields);
     free(ms->notes);
+    free(ms->file_path);
     memset(ms, 0, sizeof *ms);
 }
 
@@ -835,6 +907,74 @@ giza_err_t giza_workspace_add_task(giza_workspace_t *ws,
         *out = &ws->tasks[ws->tasks_len];
     }
     ws->tasks_len++;
+    return GIZA_OK;
+}
+
+giza_milestone_t *giza_workspace_find_milestone(giza_workspace_t *ws,
+                                                const char *id) {
+    size_t i;
+
+    if (ws == NULL || id == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < ws->milestones_len; i++) {
+        if (ws->milestones[i].id != NULL &&
+            strcmp(ws->milestones[i].id, id) == 0) {
+            return &ws->milestones[i];
+        }
+    }
+    return NULL;
+}
+
+const giza_milestone_t *giza_workspace_find_milestone_const(
+    const giza_workspace_t *ws, const char *id) {
+    size_t i;
+
+    if (ws == NULL || id == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < ws->milestones_len; i++) {
+        if (ws->milestones[i].id != NULL &&
+            strcmp(ws->milestones[i].id, id) == 0) {
+            return &ws->milestones[i];
+        }
+    }
+    return NULL;
+}
+
+giza_err_t giza_workspace_add_milestone(giza_workspace_t *ws,
+                                        giza_milestone_t *ms,
+                                        giza_milestone_t **out) {
+    if (ws == NULL || ms == NULL || ms->id == NULL || ms->name == NULL ||
+        ms->name[0] == '\0') {
+        return GIZA_ERR_INVALID;
+    }
+    if (!giza_valid_id(ms->id)) {
+        return GIZA_ERR_INVALID;
+    }
+    if (giza_workspace_find_milestone(ws, ms->id) != NULL) {
+        return GIZA_ERR_DUPLICATE;
+    }
+    if (ws->milestones_len == ws->milestones_cap) {
+        size_t new_cap = (ws->milestones_cap == 0) ? 8 : tam_size_mul(ws->milestones_cap, 2);
+        giza_milestone_t *grown;
+
+        if (new_cap == SIZE_MAX) {
+            return GIZA_ERR_NOMEM;
+        }
+        grown = tam_reallocarray(ws->milestones, new_cap, sizeof *grown);
+        if (grown == NULL) {
+            return GIZA_ERR_NOMEM;
+        }
+        ws->milestones = grown;
+        ws->milestones_cap = new_cap;
+    }
+    ws->milestones[ws->milestones_len] = *ms;
+    memset(ms, 0, sizeof *ms);
+    if (out != NULL) {
+        *out = &ws->milestones[ws->milestones_len];
+    }
+    ws->milestones_len++;
     return GIZA_OK;
 }
 

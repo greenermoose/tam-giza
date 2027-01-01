@@ -3,27 +3,29 @@ WHATNOW
 What tam-giza is doing now and what comes next. Read this first;
 revise it at the end of every session (work/README-work).
 
-Updated: 2027-01-01, with W9 (0.2.1 accepted)
+Updated: 2027-01-01, with W10 (0.3.0 implemented, awaiting trial)
 
 STATE
 
-  Version 0.2.1 on dev (installed to ~/.local/bin/tam-giza).
-  PH01, PH02, and PH03 are Done: Fred accepted 0.2.1 on
-  2027-01-01, closing PH03 and P03. 0.2.1 verified --tui/--gui
-  parity (test_gui 195 checks, cross-mode test_parity 115
-  checks) with no production defect found. make test and make
-  sanitize pass, including headless.sh (0 idle wakeups).
-  See W9 and plans/P03-window-mode.md.
+  Version 0.3.0 on dev (installed to ~/.local/bin/tam-giza).
+  PH04 0.3.0 is implemented and awaiting Fred's trial: milestones
+  in milestones/<id>.md with baseline vs forecast slip, explicit
+  completions vs scope growth, and task recurrence (repeat:
+  fixed/after-done) whose completion spawns exactly one successor.
+  make test and make sanitize pass (headless Wayland outside the
+  sandbox, 0 idle wakeups), as do idol-check, check-lua55,
+  check-keys, and identical --tui/--gui --binds.
+  See W10 and plans/P04-small-business.md.
 
 NEXT
 
-  1. Implement PH04 0.3.0 (milestones, baseline vs forecast,
-     and explicit recurrence) per
-     plans/P04-small-business.md.
+  1. Fred tries 0.3.0 (both modes). On acceptance, mark 0.3.0 and
+     start 0.3.1 (correctable time ledger and bookkeeping
+     CSV/JSON export) per plans/P04-small-business.md.
 
 WAITING FOR FRED
 
-  Nothing right now; 0.2.1 was accepted on 2027-01-01.
+  Fred's trial of 0.3.0.
 
 WATCH OUT
 
@@ -38,3 +40,6 @@ WATCH OUT
   test helpers bypass the confirm widget's own close and leave
   it active on that window, so tests give each confirm scenario
   a fresh offscreen window (see W9).
+  Spawning a recurrence successor may reallocate ws->tasks:
+  re-find the completed task by ID after
+  giza_task_complete_with_recurrence (see W10).

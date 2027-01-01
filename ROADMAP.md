@@ -3,10 +3,11 @@
 Project management for a solopreneur or a small business, in text and in
 a window.
 
-- **Current version:** 0.2.1 on `dev` (PH03 accepted 2027-01-01;
-  next PH04 0.3.0)
+- **Current version:** 0.3.0 on `dev` (PH03 accepted 2027-01-01;
+  PH04 0.3.0 implemented 2027-01-01, awaiting Fred's trial)
 - **Progress:** 3 of 4 phases done (PH01, PH02, PH03); PH04
-  (small-business features) is next.
+  (small-business features) is in progress with 0.3.0 implemented
+  and awaiting Fred's trial.
 - **Versioning:** 0.0.x is research and documents; each later phase
   takes a minor version range, and each milestone a minor version.
 
@@ -17,7 +18,7 @@ a window.
 | PH01 | 0.0.x | Research and requirements | [P01-research-and-requirements.md](plans/P01-research-and-requirements.md) | Done |
 | PH02 | 0.1.x | Core and text mode (`--tui`) | [P02-core-and-tui.md](plans/P02-core-and-tui.md) | Done |
 | PH03 | 0.2.x | Window mode (`--gui`) | [P03-window-mode.md](plans/P03-window-mode.md) | Done |
-| PH04 | 0.3.x | Small-business features | [P04-small-business.md](plans/P04-small-business.md) | Planned |
+| PH04 | 0.3.x | Small-business features | [P04-small-business.md](plans/P04-small-business.md) | In progress |
 
 ## Decided
 
@@ -69,7 +70,7 @@ a window.
 
 | Version | Milestone | Status |
 | --- | --- | --- |
-| 0.3.0 | Milestones (baseline vs forecast) and explicit recurrence | Planned |
+| 0.3.0 | Milestones (baseline vs forecast) and explicit recurrence | Implemented 2027-01-01, awaiting Fred's trial |
 | 0.3.1 | Correctable time ledger and bookkeeping CSV/JSON export | Planned |
 | 0.3.2 | Scoped client status reports and `todo.txt` / `VTODO` interchange | Planned |
 

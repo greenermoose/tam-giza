@@ -60,6 +60,7 @@ typedef struct giza_query_result {
 typedef struct giza_query_filter {
     const char *today;          /* required YYYY-MM-DD */
     const char *project_ref;    /* optional project id or slug */
+    const char *milestone_id;   /* optional exact milestone ID */
     const char *tag;            /* optional exact tag (case-insensitive) */
     bool        has_state;
     giza_task_state_t state;    /* optional explicit state filter */
@@ -98,6 +99,7 @@ typedef enum {
     GIZA_ISSUE_CYCLE,
     GIZA_ISSUE_BROKEN_BLOCKER,
     GIZA_ISSUE_BROKEN_PROJECT,
+    GIZA_ISSUE_BROKEN_MILESTONE,
     GIZA_ISSUE_ARCHIVED_OPEN
 } giza_issue_kind_t;
 
@@ -125,6 +127,9 @@ bool giza_task_is_open(const giza_task_t *task);
 giza_err_t giza_today_local(char buf[11]);
 giza_err_t giza_workspace_next_task_id(const giza_workspace_t *ws,
                                        const char *date_ymd, char buf[32]);
+giza_err_t giza_workspace_next_milestone_id(const giza_workspace_t *ws,
+                                            const char *date_ymd,
+                                            char buf[32]);
 const giza_project_t *giza_workspace_resolve_project_const(
     const giza_workspace_t *ws, const char *ref);
 
@@ -150,6 +155,61 @@ giza_err_t giza_query_projects(const giza_workspace_t *ws, const char *today,
                                int stale_days, giza_project_list_t *out);
 void giza_project_list_free(giza_project_list_t *list);
 giza_wip_status_t giza_query_wip(const giza_workspace_t *ws);
+
+/* Recurrence (0.3.0; arch/data-model.md "Recurrence").
+
+ * giza_repeat_next computes the successor's scheduled/due dates for a
+ * task completed on completed_date (YYYY-MM-DD). Each output is a
+ * YYYY-MM-DD string, or "" when the task has no such date. Returns
+ * GIZA_ERR_INVALID when the task has no repeat rule or no anchor date
+ * (scheduled, else due). */
+giza_err_t giza_repeat_next(const giza_task_t *task,
+                            const char *completed_date,
+                            char scheduled_out[11], char due_out[11]);
+
+/* Complete a task, spawning its recurrence successor when the task was
+ * open, is done (not cancelled), and carries a repeat rule. On success
+ * successor_id (when non-NULL) holds the new task's ID, or "" when no
+ * successor was spawned; completing an already-closed task never spawns
+ * a second successor. The successor is added to ws (unsaved; caller
+ * saves it) and ws->tasks may reallocate, so re-find *task by ID after
+ * this call. Returns GIZA_ERR_INVALID without mutating *task when a
+ * recurring task has no anchor date. */
+giza_err_t giza_task_complete_with_recurrence(giza_workspace_t *ws,
+                                              giza_task_t *task,
+                                              const char *now_utc,
+                                              const char *today,
+                                              char successor_id[32]);
+
+/* Milestone progress (0.3.0). Derived over tasks naming the milestone:
+ * explicit completions are done tasks; scope growth is tasks created
+ * after baseline_date. slip_days is target - baseline in days (only
+ * when both dates are present); overdue is an open milestone whose
+ * target_date is before today. */
+typedef struct giza_milestone_row {
+    const giza_milestone_t  *milestone;
+    const giza_project_t    *project;   /* borrowed, or NULL */
+    size_t                   total_count;
+    size_t                   open_count;
+    size_t                   done_count;
+    size_t                   cancelled_count;
+    size_t                   baseline_count; /* created on/before baseline */
+    size_t                   growth_count;   /* created after baseline */
+    bool                     has_slip;
+    int64_t                  slip_days;
+    bool                     overdue;
+} giza_milestone_row_t;
+
+typedef struct giza_milestone_list {
+    giza_milestone_row_t *items;
+    size_t                len;
+    size_t                cap;
+} giza_milestone_list_t;
+
+giza_err_t giza_query_milestones(const giza_workspace_t *ws,
+                                 const char *today,
+                                 giza_milestone_list_t *out);
+void giza_milestone_list_free(giza_milestone_list_t *list);
 
 /* Workspace integrity check. */
 giza_err_t giza_workspace_check(const giza_workspace_t *ws, const char *today,

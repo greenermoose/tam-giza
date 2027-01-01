@@ -13,7 +13,7 @@ C17.
   projects/<slug>.md         # one file per project
   tasks/<id>.md              # one file per active task
   archive/<YYYY>/<id>.md     # optional archived done/cancelled tasks
-  milestones/<id>.md         # PH04: one file per milestone
+  milestones/<id>.md         # one file per milestone (since 0.3.0)
   time/<YYYY-MM>.tsv         # PH04: monthly time-entry ledger
   .giza-index                # optional rebuildable cache (disposable)
 ```
@@ -68,6 +68,26 @@ Spoke with Sam on Tuesday. They want two delivery options:
 - standard 3-week schedule
 - expedited 10-day schedule
 ```
+
+### Example milestone file (`milestones/m-20270131-001.md`, since `0.3.0`)
+
+```text
+format: 1
+id: m-20270131-001
+project: p-20261230-001
+name: Quote sent
+baseline_date: 2027-01-31
+target_date: 2027-02-14
+condition: Client confirms the revised quote in writing
+status: open
+---
+```
+
+Task files may carry `milestone: <id>` and a `repeat:` rule
+(`fixed 1mo`, `after-done 7d`); see `arch/data-model.md`,
+"Recurrence". Milestone files use the same header syntax, with
+`project:` naming the owning project. `visibility: client` is
+written only when non-default, exactly as on tasks.
 
 ### Workspace config (`giza.conf`)
 

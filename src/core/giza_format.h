@@ -54,6 +54,17 @@ giza_err_t giza_parse_task(const char *text, size_t len,
 giza_err_t giza_format_task(const giza_task_t *task,
                             char **out, size_t *out_len);
 
+/* Parse a milestone record file into an initialized giza_milestone_t.
+ * On error, frees any partial allocations in *ms and fills *perr. */
+giza_err_t giza_parse_milestone(const char *text, size_t len,
+                                giza_milestone_t *ms,
+                                giza_parse_err_t *perr);
+
+/* Format a milestone record canonically. Caller frees *out with free().
+ * Returns GIZA_ERR_UNSUPPORTED_FORMAT if ms->read_only is true. */
+giza_err_t giza_format_milestone(const giza_milestone_t *ms,
+                                 char **out, size_t *out_len);
+
 #ifdef __cplusplus
 }
 #endif

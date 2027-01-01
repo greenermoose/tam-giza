@@ -1,6 +1,7 @@
 # P04: Small-business features
 
-- **Status:** not started
+- **Status:** in progress (0.3.0 implemented 2027-01-01, awaiting
+  Fred's trial; see work/W10-milestones-and-recurrence)
 - **Phase:** PH04
 
 ## Goal

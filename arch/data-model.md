@@ -17,7 +17,7 @@ Holds the open workspace directory and all loaded records:
   `0` disables warning).
 - `projects`: array of `GizaProject`.
 - `tasks`: array of `GizaTask`.
-- `milestones`: array of `GizaMilestone` (empty until `PH04`).
+- `milestones`: array of `GizaMilestone` (since `0.3.0`).
 - `time_entries`: array of `GizaTimeEntry` (empty until `PH04`).
 - `dirty` / `conflicts`: tracking for unsaved edits and external disk
   changes.
@@ -54,7 +54,8 @@ Holds the open workspace directory and all loaded records:
 | `tags` | string[] | no | Free lowercase tags for cross-project grouping |
 | `resume_note` | string | no | One-line cue for picking the task back up |
 | `assignee` | string | no | Reserved for `PH04` / small-team attribution |
-| `milestone_id` | string | no | Reserved for `PH04` milestone linkage |
+| `milestone_id` | string | no | Owning `GizaMilestone` `id` (since `0.3.0`) |
+| `repeat` | rule | no | Recurrence rule (since `0.3.0`); absent = one-off |
 | `visibility` | enum | no | `private` (default) or `client` (reserved for `PH04` reports) |
 | `billable` | bool | no | Reserved for `PH04` time export default (`false` by default) |
 | `created_at` | timestamp | yes | UTC ISO-8601 |
@@ -64,11 +65,72 @@ Holds the open workspace directory and all loaded records:
 | `unknown_fields` | kv list | no | Preserved verbatim on save |
 | `body` | string | no | Freeform Markdown body |
 
+### `GizaMilestone` (`0.3.0`)
+
+One file per milestone under `milestones/<id>.md`:
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `id` | string | yes | Stable identifier (e.g. `m-20270131-001`) |
+| `project_id` | string | no | Owning project `id` |
+| `name` | string | yes | Human-readable display title |
+| `baseline_date` | date | no | Original target when the milestone was set; never rewritten by forecast edits |
+| `target_date` | date | no | Current forecast date |
+| `condition` | string | no | Free-text completion condition (human judgement; never auto-evaluated) |
+| `status` | enum | yes | `open`, `done`, `dropped` |
+| `visibility` | enum | no | `private` (default) or `client` (reserved for `0.3.2` reports) |
+| `unknown_fields` | kv list | no | Preserved verbatim on save |
+| `notes` | string | no | Freeform Markdown body |
+
+Milestone progress is derived at query time over tasks whose
+`milestone_id` names the milestone: total/open/done/cancelled counts;
+**explicit completions** are tasks in state `done` (cancelled tasks
+never count as completions); **scope growth** is tasks created after
+`baseline_date` (tasks created on or before it are the baseline scope);
+**slip** is `target_date` − `baseline_date` in days (positive = the
+forecast moved later, negative = pulled in), shown only when both
+dates are present. An open milestone with `target_date` before today
+is overdue. A task whose `milestone_id` does not resolve is a
+workspace-check issue, as is a milestone whose `project_id` does
+not resolve.
+
+### Recurrence (`0.3.0`)
+
+A task's optional `repeat` header holds one rule:
+`<mode> <count><unit>`, where mode is `fixed` or `after-done`,
+count is a positive integer, and unit is `d` (days), `w` (weeks,
+i.e. 7 days per count), or `mo` (calendar months). Anything else
+is a parse error.
+
+Completing the task (open → `done` only; cancelling never repeats
+it, and completing an already-done task never spawns a second
+successor) creates exactly one successor task with a fresh ID in
+state `next`, carrying the title, project, priority, tags,
+assignee, milestone, visibility, billable flag, and the same
+`repeat` rule. The successor does not inherit `blocked_by`,
+`waiting_on`, `wait_until`, `resume_note`, body, or
+`completed_at`. It needs an anchor date: `scheduled` if set,
+otherwise `due`; with neither, completion is refused rather than
+silently losing the recurrence.
+
+- **`fixed`:** occurrences fall on the anchor cadence
+  `anchor + k × interval` for k = 0, 1, 2, … (month arithmetic keeps
+  the anchor's day-of-month, clamped to the month's last day, so
+  Jan 31 → Feb 28 → Mar 31 does not drift). The successor's
+  occurrence is the first cadence date **strictly after** the
+  completion date: completing on an occurrence date moves past it,
+  and missed occurrences collapse into that single next occurrence
+  — no backlog of successors is created.
+- **`after-done`:** the successor's occurrence is the completion
+  date plus one interval (month-end clamp as above).
+
+`due` moves with `scheduled`: the successor's `due` keeps its
+day offset from its `scheduled` (when only `due` is set, `due` is
+the anchor). The successor is created in the workspace by the
+completion helper; callers save it like any other task.
+
 ### Reserved `PH04` entities
 
-- **`GizaMilestone` (`0.3.0`):** `id`, `project_id`, `name`,
-  `baseline_date`, `target_date`, `condition`, `status`
-  (`open`, `done`, `dropped`), `visibility`, `unknown_fields`, `notes`.
 - **`GizaTimeEntry` (`0.3.1`):** `id` (stable entry ID), `task_id`
   (optional), `project_id`, `start` (UTC timestamp), `end` (UTC
   timestamp, empty while running), `billable` (bool), `note`,

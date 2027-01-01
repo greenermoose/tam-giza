@@ -49,6 +49,8 @@ typedef struct {
     bool archived;
     int format_version;
     bool read_only;
+    const char *milestone_id;
+    const char *repeat_rule;
 } task_spec_t;
 
 static giza_task_t *add_spec(giza_workspace_t *ws, const task_spec_t *s) {
@@ -79,6 +81,15 @@ static giza_task_t *add_spec(giza_workspace_t *ws, const task_spec_t *s) {
     t.archived = s->archived;
     t.format_version = s->format_version ? s->format_version : 1;
     t.read_only = s->read_only;
+    if (giza_set_str(&t.milestone_id, s->milestone_id) != GIZA_OK) {
+        giza_task_free(&t);
+        return NULL;
+    }
+    if (s->repeat_rule != NULL &&
+        !giza_repeat_from_str(s->repeat_rule, &t.repeat)) {
+        giza_task_free(&t);
+        return NULL;
+    }
     for (size_t i = 0; s->blocked_by != NULL && s->blocked_by[i] != NULL; i++) {
         if (giza_str_list_push(&t.blocked_by, s->blocked_by[i],
                                strlen(s->blocked_by[i])) != GIZA_OK) {
@@ -545,7 +556,7 @@ static void test_workspace_check(void) {
     const char *const cycle_b[] = { "C", NULL };
     const char *const cycle_c[] = { "B", NULL };
     const char *const broken[] = { "MISSING", NULL };
-    bool seen[7] = { false };
+    bool seen[GIZA_ISSUE_ARCHIVED_OPEN + 1] = { false };
 
     giza_workspace_init(&ws);
     ws.config_read_only = true;
@@ -567,6 +578,9 @@ static void test_workspace_check(void) {
     CHECK(add_spec(&ws, &(task_spec_t){
         .id = "NEWFMT", .title = "Future format", .state = GIZA_TASK_NEXT,
         .format_version = 2, .read_only = true}) != NULL);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "BROKENMS", .title = "Broken milestone",
+        .state = GIZA_TASK_NEXT, .milestone_id = "M-NO"}) != NULL);
 
     CHECK(giza_workspace_check(&ws, "2026-12-31", &report) == GIZA_OK);
     CHECK(report.issues_len >= 8);
@@ -622,6 +636,265 @@ static void test_deterministic_ordering(void) {
     giza_workspace_free(&ws);
 }
 
+static giza_milestone_t *add_milestone_spec(giza_workspace_t *ws,
+                                             const char *id,
+                                             const char *project_id,
+                                             const char *name,
+                                             const char *baseline,
+                                             const char *target,
+                                             giza_milestone_status_t status) {
+    giza_milestone_t ms;
+    giza_milestone_t *out = NULL;
+
+    giza_milestone_init(&ms);
+    if (giza_set_str(&ms.id, id) != GIZA_OK ||
+        giza_set_str(&ms.project_id, project_id) != GIZA_OK ||
+        giza_set_str(&ms.name, name) != GIZA_OK ||
+        giza_set_str(&ms.baseline_date, baseline) != GIZA_OK ||
+        giza_set_str(&ms.target_date, target) != GIZA_OK) {
+        giza_milestone_free(&ms);
+        return NULL;
+    }
+    ms.status = status;
+    if (giza_workspace_add_milestone(ws, &ms, &out) != GIZA_OK) {
+        giza_milestone_free(&ms);
+        return NULL;
+    }
+    return out;
+}
+
+static void test_recurrence_next(void) {
+    giza_workspace_t ws;
+    char sched[11], due[11];
+    const giza_task_t *t;
+
+    giza_workspace_init(&ws);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-monthly", .title = "Monthly", .state = GIZA_TASK_NEXT,
+        .scheduled = "2027-01-31", .due = "2027-02-02",
+        .repeat_rule = "fixed 1mo"}) != NULL);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-weekly", .title = "Weekly", .state = GIZA_TASK_NEXT,
+        .scheduled = "2027-01-01", .repeat_rule = "fixed 1w"}) != NULL);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-after", .title = "After", .state = GIZA_TASK_NEXT,
+        .scheduled = "2027-01-01", .repeat_rule = "after-done 7d"}) != NULL);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-after-mo", .title = "AfterMo", .state = GIZA_TASK_NEXT,
+        .scheduled = "2027-01-01", .repeat_rule = "after-done 1mo"}) != NULL);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-due-only", .title = "DueOnly", .state = GIZA_TASK_NEXT,
+        .due = "2027-01-05", .repeat_rule = "fixed 7d"}) != NULL);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-plain", .title = "Plain", .state = GIZA_TASK_NEXT,
+        .scheduled = "2027-01-01"}) != NULL);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-nodate", .title = "NoDate", .state = GIZA_TASK_NEXT,
+        .repeat_rule = "fixed 7d"}) != NULL);
+
+    /* Jan 31 + 1mo clamps to Feb 28; the +2d due offset follows. */
+    t = giza_workspace_find_task_const(&ws, "t-monthly");
+    CHECK(giza_repeat_next(t, "2027-01-31", sched, due) == GIZA_OK);
+    CHECK_EQ_STR(sched, "2027-02-28");
+    CHECK_EQ_STR(due, "2027-03-02");
+    /* Completing on Feb 28: next is Mar 31 (anchor day, no drift). */
+    CHECK(giza_repeat_next(t, "2027-02-28", sched, due) == GIZA_OK);
+    CHECK_EQ_STR(sched, "2027-03-31");
+    CHECK_EQ_STR(due, "2027-04-02");
+
+    /* Missed occurrences collapse: Jan 8/15 are past, next is Jan 22. */
+    t = giza_workspace_find_task_const(&ws, "t-weekly");
+    CHECK(giza_repeat_next(t, "2027-01-20", sched, due) == GIZA_OK);
+    CHECK_EQ_STR(sched, "2027-01-22");
+
+    t = giza_workspace_find_task_const(&ws, "t-after");
+    CHECK(giza_repeat_next(t, "2027-01-10", sched, due) == GIZA_OK);
+    CHECK_EQ_STR(sched, "2027-01-17");
+
+    t = giza_workspace_find_task_const(&ws, "t-after-mo");
+    CHECK(giza_repeat_next(t, "2027-01-31", sched, due) == GIZA_OK);
+    CHECK_EQ_STR(sched, "2027-02-28");
+
+    t = giza_workspace_find_task_const(&ws, "t-due-only");
+    CHECK(giza_repeat_next(t, "2027-01-05", sched, due) == GIZA_OK);
+    CHECK_EQ_STR(sched, "");
+    CHECK_EQ_STR(due, "2027-01-12");
+
+    t = giza_workspace_find_task_const(&ws, "t-plain");
+    CHECK(giza_repeat_next(t, "2027-01-01", sched, due) == GIZA_ERR_INVALID);
+    t = giza_workspace_find_task_const(&ws, "t-nodate");
+    CHECK(giza_repeat_next(t, "2027-01-01", sched, due) == GIZA_ERR_INVALID);
+
+    /* Milestone IDs follow the same dated sequence shape. */
+    {
+        char mid[32];
+
+        CHECK(giza_workspace_next_milestone_id(&ws, "2027-01-31", mid)
+              == GIZA_OK);
+        CHECK_EQ_STR(mid, "m-20270131-0001");
+        CHECK(add_milestone_spec(&ws, "m-20270131-0001", NULL, "M", NULL,
+                                 NULL, GIZA_MILESTONE_OPEN) != NULL);
+        CHECK(giza_workspace_next_milestone_id(&ws, "2027-01-31", mid)
+              == GIZA_OK);
+        CHECK_EQ_STR(mid, "m-20270131-0002");
+    }
+    giza_workspace_free(&ws);
+}
+
+static void test_recurrence_spawn(void) {
+    giza_workspace_t ws;
+    const char *const tags[] = { "billing", NULL };
+    const char *const blockers[] = { "t-other", NULL };
+    char successor_id[32] = "unset";
+    giza_task_t *task;
+    const giza_task_t *succ;
+    size_t before;
+
+    giza_workspace_init(&ws);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-other", .title = "Other", .state = GIZA_TASK_NEXT}) != NULL);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-20270131-0001", .title = "Submit timesheet",
+        .state = GIZA_TASK_DOING, .scheduled = "2027-01-31",
+        .due = "2027-02-02", .resume_note = "half done",
+        .milestone_id = "m-20270131-0001", .repeat_rule = "fixed 1mo",
+        .blocked_by = blockers, .tags = tags}) != NULL);
+
+    task = giza_workspace_find_task(&ws, "t-20270131-0001");
+    CHECK(task != NULL);
+    CHECK(giza_set_str(&task->body, "started in the old notebook") == GIZA_OK);
+    before = ws.tasks_len;
+    CHECK(giza_task_complete_with_recurrence(&ws, task,
+                                             "2027-01-31T10:00:00Z",
+                                             "2027-01-31",
+                                             successor_id) == GIZA_OK);
+    CHECK(successor_id[0] != '\0');
+    CHECK(ws.tasks_len == before + 1);
+
+    task = giza_workspace_find_task(&ws, "t-20270131-0001");
+    CHECK(task != NULL && task->state == GIZA_TASK_DONE);
+    succ = giza_workspace_find_task_const(&ws, successor_id);
+    CHECK(succ != NULL);
+    if (succ != NULL) {
+        CHECK(succ->state == GIZA_TASK_NEXT);
+        CHECK_EQ_STR(succ->title, "Submit timesheet");
+        CHECK_EQ_STR(succ->scheduled, "2027-02-28");
+        CHECK_EQ_STR(succ->due, "2027-03-02");
+        CHECK(succ->repeat.mode == GIZA_REPEAT_FIXED);
+        CHECK(succ->repeat.count == 1 && succ->repeat.unit == 'm');
+        CHECK_EQ_STR(succ->milestone_id, "m-20270131-0001");
+        CHECK(succ->tags.len == 1);
+        CHECK_EQ_STR(succ->tags.items[0], "billing");
+        CHECK(succ->blocked_by.len == 0);
+        CHECK(succ->resume_note == NULL);
+        CHECK(succ->body == NULL);
+        CHECK(succ->completed_at == NULL);
+    }
+
+    /* Completing the already-done original must not spawn a second one. */
+    successor_id[0] = 'x';
+    CHECK(giza_task_complete_with_recurrence(&ws, task,
+                                             "2027-01-31T11:00:00Z",
+                                             "2027-01-31",
+                                             successor_id) == GIZA_OK);
+    CHECK_EQ_STR(successor_id, "");
+    CHECK(ws.tasks_len == before + 1);
+
+    /* A recurring task with no anchor date refuses to complete. */
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-nodate", .title = "NoDate", .state = GIZA_TASK_NEXT,
+        .repeat_rule = "after-done 7d"}) != NULL);
+    task = giza_workspace_find_task(&ws, "t-nodate");
+    CHECK(task != NULL);
+    CHECK(giza_task_complete_with_recurrence(&ws, task,
+                                             "2027-01-31T12:00:00Z",
+                                             "2027-01-31", NULL)
+          == GIZA_ERR_INVALID);
+    CHECK(task->state == GIZA_TASK_NEXT);
+    giza_workspace_free(&ws);
+}
+
+static void test_milestone_progress_and_check(void) {
+    giza_workspace_t ws;
+    giza_milestone_list_t milestones;
+    giza_query_filter_t filter;
+    giza_query_result_t res;
+    giza_check_report_t report;
+    bool saw_broken_milestone = false;
+
+    giza_workspace_init(&ws);
+    CHECK(add_project(&ws, "p-1", "ops", "Ops", -1) != NULL);
+    CHECK(add_milestone_spec(&ws, "m-20270131-0001", "p-1", "Quote sent",
+                             "2027-01-31", "2027-02-14",
+                             GIZA_MILESTONE_OPEN) != NULL);
+    CHECK(add_milestone_spec(&ws, "m-20270201-0001", "p-1", "Delivered",
+                             "2027-02-01", "2027-02-01",
+                             GIZA_MILESTONE_DONE) != NULL);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-done-early", .title = "Draft", .state = GIZA_TASK_DONE,
+        .created_at = "2027-01-10T09:00:00Z",
+        .milestone_id = "m-20270131-0001"}) != NULL);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-growth", .title = "Extra option", .state = GIZA_TASK_NEXT,
+        .created_at = "2027-02-01T09:00:00Z",
+        .milestone_id = "m-20270131-0001"}) != NULL);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-cancelled", .title = "Dropped option",
+        .state = GIZA_TASK_CANCELLED,
+        .created_at = "2027-01-15T09:00:00Z",
+        .milestone_id = "m-20270131-0001"}) != NULL);
+    CHECK(add_spec(&ws, &(task_spec_t){
+        .id = "t-broken", .title = "Broken link", .state = GIZA_TASK_NEXT,
+        .milestone_id = "m-missing"}) != NULL);
+
+    memset(&milestones, 0, sizeof milestones);
+    CHECK(giza_query_milestones(&ws, "2027-02-20", &milestones) == GIZA_OK);
+    CHECK(milestones.len == 2);
+    if (milestones.len == 2) {
+        /* Sorted by target date: Delivered (Feb 1) before Quote sent. */
+        const giza_milestone_row_t *row = &milestones.items[1];
+
+        CHECK_EQ_STR(milestones.items[0].milestone->id, "m-20270201-0001");
+        CHECK_EQ_STR(row->milestone->id, "m-20270131-0001");
+        CHECK(row->project != NULL);
+        CHECK(row->total_count == 3);
+        CHECK(row->open_count == 1);
+        CHECK(row->done_count == 1);
+        CHECK(row->cancelled_count == 1);
+        CHECK(row->baseline_count == 2);
+        CHECK(row->growth_count == 1);
+        CHECK(row->has_slip);
+        CHECK(row->slip_days == 14);
+        CHECK(row->overdue);
+        /* A done milestone is never overdue. */
+        CHECK(!milestones.items[0].overdue);
+    }
+    giza_milestone_list_free(&milestones);
+
+    /* The milestone filter selects exactly the linked tasks. */
+    memset(&filter, 0, sizeof filter);
+    filter.today = "2027-02-20";
+    filter.stale_days = -1;
+    filter.milestone_id = "m-20270131-0001";
+    filter.include_closed = true;
+    memset(&res, 0, sizeof res);
+    CHECK(giza_query_tasks(&ws, GIZA_VIEW_ALL, &filter, &res) == GIZA_OK);
+    CHECK(res.len == 3);
+    giza_query_result_free(&res);
+
+    memset(&report, 0, sizeof report);
+    CHECK(giza_workspace_check(&ws, "2027-02-20", &report) == GIZA_OK);
+    for (size_t i = 0; i < report.issues_len; i++) {
+        if (report.issues[i].kind == GIZA_ISSUE_BROKEN_MILESTONE &&
+            strcmp(report.issues[i].subject, "t-broken") == 0) {
+            saw_broken_milestone = true;
+        }
+    }
+    CHECK(saw_broken_milestone);
+    giza_check_report_free(&report);
+    giza_workspace_free(&ws);
+}
+
 int main(void) {
     test_open_and_next_id();
     test_waiting_reasons();
@@ -632,6 +905,9 @@ int main(void) {
     test_projects_and_wip();
     test_workspace_check();
     test_deterministic_ordering();
+    test_recurrence_next();
+    test_recurrence_spawn();
+    test_milestone_progress_and_check();
 
     if (g_failures > 0) {
         fprintf(stderr, "%d query test failure(s)\n", g_failures);

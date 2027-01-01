@@ -45,7 +45,9 @@ typedef enum {
     PROMPT_EDIT_WAIT_UNTIL,
     PROMPT_EDIT_WAITING_ON,
     PROMPT_EDIT_RESUME,
-    PROMPT_EDIT_TAGS
+    PROMPT_EDIT_TAGS,
+    PROMPT_EDIT_MILESTONE,
+    PROMPT_EDIT_REPEAT
 } prompt_kind_t;
 
 typedef enum {
@@ -549,16 +551,36 @@ static void apply_edit(giza_tui_app_t *app, tam_tui_t *tui)
         ? giza_workspace_find_task(&app->ws, app->pending_id) : NULL;
     char err[256];
     char done[256];
+    char successor_id[32] = "";
     giza_project_t *own_project;
 
-    if (!giza_ui_apply_edit(&app->ws, task, &app->edit, err, sizeof(err))) {
+    if (!giza_ui_apply_edit_ex(&app->ws, task, &app->edit, err, sizeof(err),
+                               successor_id)) {
         set_message(app, "%s", err);
         return;
     }
+    /* Spawning a successor may have reallocated ws->tasks. */
+    task = app->pending_id != NULL
+        ? giza_workspace_find_task(&app->ws, app->pending_id) : NULL;
+    if (task == NULL) {
+        set_message(app, "edit failed: task not found");
+        return;
+    }
     own_project = task_project(app, task);
-    snprintf(done, sizeof(done), "%s updated", task->id);
-    if (save_task(app, tui, task) == 0)
+    if (successor_id[0] != '\0')
+        snprintf(done, sizeof(done), "%s updated; successor %s",
+                 task->id, successor_id);
+    else
+        snprintf(done, sizeof(done), "%s updated", task->id);
+    if (save_task(app, tui, task) == 0) {
+        if (successor_id[0] != '\0') {
+            giza_task_t *succ =
+                giza_workspace_find_task(&app->ws, successor_id);
+            if (succ != NULL)
+                (void)save_task(app, tui, succ);
+        }
         saved(app, done, own_project);
+    }
 }
 
 static bool prompt_or_abandon(giza_tui_app_t *app, tam_tui_t *tui,
@@ -614,6 +636,15 @@ static void edit_advance(giza_tui_app_t *app, tam_tui_t *tui,
                           "Tags, comma separated (blank: none)", f->tags);
         break;
     case PROMPT_EDIT_TAGS:
+        prompt_or_abandon(app, tui, PROMPT_EDIT_MILESTONE,
+                          "Milestone ID (blank: none)", f->milestone);
+        break;
+    case PROMPT_EDIT_MILESTONE:
+        prompt_or_abandon(app, tui, PROMPT_EDIT_REPEAT,
+                          "Repeat rule e.g. fixed 1mo (blank: none)",
+                          f->repeat);
+        break;
+    case PROMPT_EDIT_REPEAT:
         apply_edit(app, tui);
         edit_abandon(app);
         break;
@@ -628,19 +659,39 @@ static void do_done(giza_tui_app_t *app, tam_tui_t *tui)
     giza_task_t *task = selected_task(app);
     giza_str_list_t unblocked;
     char now[21];
+    char tid[32];
+    char successor_id[32] = "";
     char done[512];
     size_t pos;
 
     if (!editable(app, task, "done")) return;
-    if (giza_now_utc(now) != GIZA_OK ||
-        giza_task_set_state(task, GIZA_TASK_DONE, now) != GIZA_OK) {
-        set_message(app, "cannot complete %s", task->id);
+    snprintf(tid, sizeof(tid), "%s", task->id);
+    if (giza_now_utc(now) != GIZA_OK) {
+        set_message(app, "cannot complete %s", tid);
         return;
     }
     memset(&unblocked, 0, sizeof(unblocked));
-    (void)giza_find_unblocked_by(&app->ws, task->id, app->today, &unblocked);
+    (void)giza_find_unblocked_by(&app->ws, tid, app->today, &unblocked);
+    if (giza_task_complete_with_recurrence(&app->ws, task, now, app->today,
+                                           successor_id) != GIZA_OK) {
+        giza_str_list_free(&unblocked);
+        set_message(app, "cannot complete %s", tid);
+        return;
+    }
+    /* Spawning a successor may have reallocated ws->tasks. */
+    task = giza_workspace_find_task(&app->ws, tid);
+    if (task == NULL) {
+        giza_str_list_free(&unblocked);
+        set_message(app, "cannot complete %s", tid);
+        return;
+    }
     task->dirty = true;
     pos = (size_t)snprintf(done, sizeof(done), "%s -> done", task->id);
+    if (successor_id[0] != '\0' && pos < sizeof(done) - 1) {
+        int n = snprintf(done + pos, sizeof(done) - pos, "; successor %s",
+                         successor_id);
+        if (n > 0) pos += (size_t)n;
+    }
     for (size_t i = 0; i < unblocked.len && pos < sizeof(done) - 1; i++) {
         int n = snprintf(done + pos, sizeof(done) - pos, "%s%s",
                          i == 0 ? "; unblocked: " : ", ",
@@ -650,8 +701,15 @@ static void do_done(giza_tui_app_t *app, tam_tui_t *tui)
     giza_str_list_free(&unblocked);
     {
         giza_project_t *project = task_project(app, task);
-        if (save_task(app, tui, task) == 0)
+        if (save_task(app, tui, task) == 0) {
+            if (successor_id[0] != '\0') {
+                giza_task_t *succ =
+                    giza_workspace_find_task(&app->ws, successor_id);
+                if (succ != NULL)
+                    (void)save_task(app, tui, succ);
+            }
             saved(app, done, project);
+        }
     }
 }
 
@@ -1082,6 +1140,14 @@ static void handle_submit(giza_tui_app_t *app, tam_tui_t *tui,
         break;
     case PROMPT_EDIT_TAGS:
         free(app->edit.tags); app->edit.tags = copy; copy = NULL;
+        edit_advance(app, tui, kind);
+        break;
+    case PROMPT_EDIT_MILESTONE:
+        free(app->edit.milestone); app->edit.milestone = copy; copy = NULL;
+        edit_advance(app, tui, kind);
+        break;
+    case PROMPT_EDIT_REPEAT:
+        free(app->edit.repeat); app->edit.repeat = copy; copy = NULL;
         edit_advance(app, tui, kind);
         break;
     default:

@@ -18,14 +18,15 @@ extern "C" {
 /* Deterministic 64-bit content hash (first 64 bits of SHA-256). */
 uint64_t giza_hash64(const void *data, size_t len);
 
-/* Create a new workspace directory at root_path (projects/, tasks/, and
- * giza.conf written atomically) and initialize *ws to point at it. */
+/* Create a new workspace directory at root_path (projects/, tasks/,
+ * milestones/, and giza.conf written atomically) and initialize *ws. */
 giza_err_t giza_workspace_create(const char *root_path, giza_workspace_t *ws);
 
 /* Load an existing workspace from root_path into *ws (which is initialized
  * by this call; caller frees with giza_workspace_free).
  *
- * Scans root_path, projects/, tasks/, and archive/<YYYY>/ in sorted order.
+ * Scans root_path, projects/, tasks/, milestones/, and archive/<YYYY>/
+ * in sorted order.
  * Stray *.tmp.* files are recorded in ws->stray_tmps and never applied or
  * deleted. Higher format_version files are loaded read_only with a warning. */
 giza_err_t giza_workspace_load(const char *root_path, giza_workspace_t *ws,
@@ -43,10 +44,12 @@ giza_err_t giza_save_config(giza_workspace_t *ws, bool force);
 giza_err_t giza_save_project(giza_workspace_t *ws, giza_project_t *proj,
                              bool force);
 giza_err_t giza_save_task(giza_workspace_t *ws, giza_task_t *task, bool force);
+giza_err_t giza_save_milestone(giza_workspace_t *ws, giza_milestone_t *ms,
+                               bool force);
 
-/* Save giza.conf (if dirty) and every dirty project and task in ws without
- * forcing over conflicts. Returns GIZA_OK if all succeeded, or the first
- * error encountered. */
+/* Save giza.conf (if dirty) and every dirty project, task, and milestone
+ * in ws without forcing over conflicts. Returns GIZA_OK if all succeeded,
+ * or the first error encountered. */
 giza_err_t giza_workspace_save(giza_workspace_t *ws);
 
 /* Reload a task from its on-disk file, discarding unsaved local edits and

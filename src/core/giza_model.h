@@ -64,12 +64,30 @@ typedef enum {
     GIZA_VISIBILITY_CLIENT
 } giza_visibility_t;
 
-/* Reserved for PH04 (0.3.0). */
+/* Milestone status (0.3.0). */
 typedef enum {
     GIZA_MILESTONE_OPEN = 0,
     GIZA_MILESTONE_DONE,
     GIZA_MILESTONE_DROPPED
 } giza_milestone_status_t;
+
+/* Task recurrence rule (0.3.0; arch/data-model.md "Recurrence").
+ * Serialized as "<mode> <count><unit>", e.g. "fixed 1mo". */
+typedef enum {
+    GIZA_REPEAT_NONE = 0,
+    GIZA_REPEAT_FIXED,
+    GIZA_REPEAT_AFTER_DONE
+} giza_repeat_mode_t;
+
+typedef struct giza_repeat {
+    giza_repeat_mode_t mode;  /* GIZA_REPEAT_NONE = one-off */
+    int                count; /* positive when mode != NONE */
+    char               unit;  /* 'd' days, 'w' weeks, 'm' months */
+} giza_repeat_t;
+
+bool giza_repeat_from_str(const char *s, giza_repeat_t *out);
+/* Writes the canonical rule into buf; returns buf length or -1. */
+int giza_repeat_to_str(const giza_repeat_t *repeat, char *buf, size_t cap);
 
 const char *giza_project_status_to_str(giza_project_status_t status);
 bool giza_project_status_from_str(const char *s, giza_project_status_t *out);
@@ -156,7 +174,8 @@ typedef struct giza_task {
     giza_str_list_t    tags;
     char              *resume_note;
     char              *assignee;      /* reserved for PH04 */
-    char              *milestone_id;  /* reserved for PH04 */
+    char              *milestone_id;  /* owning milestone ID, or NULL */
+    giza_repeat_t      repeat;        /* recurrence rule; NONE = one-off */
     giza_visibility_t  visibility;    /* reserved for PH04; default private */
     bool               billable;      /* reserved for PH04; default false */
     char              *created_at;
@@ -176,21 +195,31 @@ typedef struct giza_task {
     bool               archived;      /* loaded from archive/<YYYY>/ */
 } giza_task_t;
 
-/* Reserved PH04 entities (empty until 0.3.0 / 0.3.1). */
+/* GizaMilestone (0.3.0; arch/data-model.md). All strings owned. */
 typedef struct giza_milestone {
     int                     format_version;
     char                   *id;
     char                   *project_id;
     char                   *name;
-    char                   *baseline_date;
-    char                   *target_date;
+    char                   *baseline_date;  /* YYYY-MM-DD or NULL */
+    char                   *target_date;    /* YYYY-MM-DD or NULL */
     char                   *condition;
     giza_milestone_status_t status;
     giza_visibility_t       visibility;
     giza_kv_list_t          unknown_fields;
     char                   *notes;
     size_t                  notes_len;
+
+    /* Storage metadata (not serialized). */
+    char                   *file_path;
+    uint64_t                disk_hash;
+    time_t                  mtime;
+    bool                    dirty;
+    bool                    conflicted;
+    bool                    read_only;    /* true if format_version > supported */
 } giza_milestone_t;
+
+/* Reserved PH04 entity (empty until 0.3.1). */
 
 typedef struct giza_time_entry {
     char *id;
@@ -246,6 +275,7 @@ void giza_project_free(giza_project_t *proj);
 void giza_task_init(giza_task_t *task);
 void giza_task_free(giza_task_t *task);
 
+void giza_milestone_init(giza_milestone_t *ms);
 void giza_milestone_free(giza_milestone_t *ms);
 void giza_time_entry_free(giza_time_entry_t *te);
 
@@ -281,15 +311,24 @@ giza_task_t *giza_workspace_find_task(giza_workspace_t *ws, const char *id);
 const giza_task_t *giza_workspace_find_task_const(const giza_workspace_t *ws,
                                                   const char *id);
 
-/* Append a project or task to the workspace, transferring ownership of *proj
- * or *task on success (zeroing the caller's struct). Rejects duplicate IDs or
- * slugs with GIZA_ERR_DUPLICATE and leaves caller's struct intact on error. */
+giza_milestone_t *giza_workspace_find_milestone(giza_workspace_t *ws,
+                                                const char *id);
+const giza_milestone_t *giza_workspace_find_milestone_const(
+    const giza_workspace_t *ws, const char *id);
+
+/* Append a project, task, or milestone to the workspace, transferring
+ * ownership on success (zeroing the caller's struct). Rejects duplicate
+ * IDs or slugs with GIZA_ERR_DUPLICATE and leaves the caller's struct
+ * intact on error. */
 giza_err_t giza_workspace_add_project(giza_workspace_t *ws,
                                       giza_project_t *proj,
                                       giza_project_t **out);
 giza_err_t giza_workspace_add_task(giza_workspace_t *ws,
                                    giza_task_t *task,
                                    giza_task_t **out);
+giza_err_t giza_workspace_add_milestone(giza_workspace_t *ws,
+                                        giza_milestone_t *ms,
+                                        giza_milestone_t **out);
 
 /* Transition a task's state. Sets completed_at to now_utc when moving to
  * done or cancelled (and clears completed_at when reopening). Updates

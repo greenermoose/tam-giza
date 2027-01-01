@@ -109,6 +109,7 @@ static void test_task_roundtrip_and_unknown_fields(void) {
         "resume_note: Draft is in quotes/harbor-v2.md\n"
         "assignee: alex\n"
         "milestone: m-202701-001\n"
+        "repeat: fixed 1mo\n"
         "visibility: client\n"
         "billable: true\n"
         "created_at: 2026-12-30T14:10:00Z\n"
@@ -146,6 +147,9 @@ static void test_task_roundtrip_and_unknown_fields(void) {
     CHECK_EQ_STR(task.tags.items[1], "client");
     CHECK_EQ_STR(task.assignee, "alex");
     CHECK_EQ_STR(task.milestone_id, "m-202701-001");
+    CHECK(task.repeat.mode == GIZA_REPEAT_FIXED);
+    CHECK(task.repeat.count == 1);
+    CHECK(task.repeat.unit == 'm');
     CHECK(task.visibility == GIZA_VISIBILITY_CLIENT);
     CHECK(task.billable);
     CHECK(task.unknown_fields.len == 2);
@@ -160,9 +164,13 @@ static void test_task_roundtrip_and_unknown_fields(void) {
     CHECK_EQ_STR(task.completed_at, "2026-12-30T18:00:00Z");
 
     CHECK(giza_format_task(&task, &formatted, &formatted_len) == GIZA_OK);
+    CHECK(strstr(formatted, "repeat: fixed 1mo\n") != NULL);
     giza_task_init(&reloaded);
     CHECK(giza_parse_task(formatted, formatted_len, &reloaded, &perr) == GIZA_OK);
 
+    CHECK(reloaded.repeat.mode == GIZA_REPEAT_FIXED);
+    CHECK(reloaded.repeat.count == 1);
+    CHECK(reloaded.repeat.unit == 'm');
     CHECK(reloaded.state == GIZA_TASK_DONE);
     CHECK_EQ_STR(reloaded.completed_at, "2026-12-30T18:00:00Z");
     CHECK(reloaded.unknown_fields.len == 2);
@@ -598,6 +606,152 @@ static void test_clean_workspace_restore(void) {
     remove_dir_recursive(dst_dir);
 }
 
+static void test_repeat_rule_parsing(void) {
+    giza_repeat_t r;
+    char buf[32];
+
+    CHECK(giza_repeat_from_str("fixed 1mo", &r));
+    CHECK(r.mode == GIZA_REPEAT_FIXED && r.count == 1 && r.unit == 'm');
+    CHECK(giza_repeat_from_str("after-done 7d", &r));
+    CHECK(r.mode == GIZA_REPEAT_AFTER_DONE && r.count == 7 && r.unit == 'd');
+    CHECK(giza_repeat_from_str("fixed 2w", &r));
+    CHECK(r.mode == GIZA_REPEAT_FIXED && r.count == 2 && r.unit == 'w');
+    CHECK(giza_repeat_to_str(&r, buf, sizeof buf) >= 0);
+    CHECK_EQ_STR(buf, "fixed 2w");
+
+    CHECK(!giza_repeat_from_str("weekly", &r));
+    CHECK(!giza_repeat_from_str("fixed 0d", &r));
+    CHECK(!giza_repeat_from_str("fixed -1d", &r));
+    CHECK(!giza_repeat_from_str("fixed 1y", &r));
+    CHECK(!giza_repeat_from_str("fixed1mo", &r));
+    CHECK(!giza_repeat_from_str("fixed 1mo ", &r));
+    CHECK(!giza_repeat_from_str("", &r));
+    CHECK(!giza_repeat_from_str(NULL, &r));
+
+    /* A bad repeat header is a parse error, not an unknown field. */
+    {
+        const char *raw =
+            "format: 1\nid: t-x\ntitle: X\nstate: next\n"
+            "repeat: whenever\n"
+            "created_at: 2026-12-30T00:00:00Z\n"
+            "updated_at: 2026-12-30T00:00:00Z\n---\n";
+        giza_task_t task;
+        giza_parse_err_t perr;
+
+        giza_task_init(&task);
+        CHECK(giza_parse_task(raw, strlen(raw), &task, &perr)
+              == GIZA_ERR_PARSE);
+        giza_task_free(&task);
+    }
+}
+
+static void test_milestone_roundtrip_and_validation(void) {
+    const char *raw =
+        "format: 1\n"
+        "id: m-20270131-001\n"
+        "project: p-20261230-001\n"
+        "name: Quote sent\n"
+        "baseline_date: 2027-01-31\n"
+        "target_date: 2027-02-14\n"
+        "condition: Client confirms the revised quote in writing\n"
+        "status: open\n"
+        "visibility: client\n"
+        "x_custom_keep: yes\n"
+        "---\n"
+        "Sent the standard option first.\n";
+    giza_milestone_t ms;
+    giza_milestone_t reloaded;
+    giza_parse_err_t perr;
+    char *formatted = NULL;
+    size_t formatted_len = 0;
+
+    giza_milestone_init(&ms);
+    CHECK(giza_parse_milestone(raw, strlen(raw), &ms, &perr) == GIZA_OK);
+    CHECK_EQ_STR(ms.id, "m-20270131-001");
+    CHECK_EQ_STR(ms.project_id, "p-20261230-001");
+    CHECK_EQ_STR(ms.name, "Quote sent");
+    CHECK_EQ_STR(ms.baseline_date, "2027-01-31");
+    CHECK_EQ_STR(ms.target_date, "2027-02-14");
+    CHECK_EQ_STR(ms.condition, "Client confirms the revised quote in writing");
+    CHECK(ms.status == GIZA_MILESTONE_OPEN);
+    CHECK(ms.visibility == GIZA_VISIBILITY_CLIENT);
+    CHECK(ms.unknown_fields.len == 1);
+    CHECK_EQ_STR(ms.unknown_fields.items[0].key, "x_custom_keep");
+    CHECK_EQ_STR(ms.notes, "Sent the standard option first.\n");
+
+    CHECK(giza_format_milestone(&ms, &formatted, &formatted_len) == GIZA_OK);
+    giza_milestone_init(&reloaded);
+    CHECK(giza_parse_milestone(formatted, formatted_len, &reloaded, &perr)
+          == GIZA_OK);
+    CHECK_EQ_STR(reloaded.name, "Quote sent");
+    CHECK_EQ_STR(reloaded.baseline_date, "2027-01-31");
+    CHECK_EQ_STR(reloaded.unknown_fields.items[0].value, "yes");
+    free(formatted);
+    giza_milestone_free(&ms);
+    giza_milestone_free(&reloaded);
+
+    /* Invalid status, invalid date, and missing name all fail. */
+    const char *bad_status =
+        "format: 1\nid: m-1\nname: N\nstatus: pending\n---\n";
+    const char *bad_date =
+        "format: 1\nid: m-1\nname: N\ntarget_date: 2027-02-30\n---\n";
+    const char *no_name =
+        "format: 1\nid: m-1\nstatus: open\n---\n";
+
+    giza_milestone_init(&ms);
+    CHECK(giza_parse_milestone(bad_status, strlen(bad_status), &ms, &perr)
+          == GIZA_ERR_PARSE);
+    giza_milestone_init(&ms);
+    CHECK(giza_parse_milestone(bad_date, strlen(bad_date), &ms, &perr)
+          == GIZA_ERR_PARSE);
+    giza_milestone_init(&ms);
+    CHECK(giza_parse_milestone(no_name, strlen(no_name), &ms, &perr)
+          == GIZA_ERR_PARSE);
+    giza_milestone_free(&ms);
+}
+
+static void test_milestone_store_save_and_load(void) {
+    char dir[64];
+    giza_workspace_t ws;
+    giza_workspace_t loaded;
+    giza_milestone_t ms;
+    giza_milestone_t *added = NULL;
+
+    CHECK(make_temp_dir(dir));
+    CHECK(giza_workspace_create(dir, &ws) == GIZA_OK);
+
+    giza_milestone_init(&ms);
+    CHECK(giza_set_str(&ms.id, "m-20270131-001") == GIZA_OK);
+    CHECK(giza_set_str(&ms.project_id, "p-20261230-001") == GIZA_OK);
+    CHECK(giza_set_str(&ms.name, "Quote sent") == GIZA_OK);
+    CHECK(giza_set_str(&ms.baseline_date, "2027-01-31") == GIZA_OK);
+    CHECK(giza_set_str(&ms.target_date, "2027-02-14") == GIZA_OK);
+    ms.dirty = true;
+    CHECK(giza_workspace_add_milestone(&ws, &ms, &added) == GIZA_OK);
+    CHECK(added != NULL);
+    CHECK(giza_workspace_add_milestone(&ws, &ms, NULL)
+          == GIZA_ERR_INVALID); /* ownership moved; id now NULL */
+    CHECK(giza_save_milestone(&ws, added, false) == GIZA_OK);
+    CHECK(!added->dirty);
+    giza_workspace_free(&ws);
+
+    giza_workspace_init(&loaded);
+    CHECK(giza_workspace_load(dir, &loaded, NULL) == GIZA_OK);
+    CHECK(loaded.milestones_len == 1);
+    {
+        const giza_milestone_t *found =
+            giza_workspace_find_milestone_const(&loaded, "m-20270131-001");
+        CHECK(found != NULL);
+        if (found != NULL) {
+            CHECK_EQ_STR(found->name, "Quote sent");
+            CHECK_EQ_STR(found->target_date, "2027-02-14");
+            CHECK(found->status == GIZA_MILESTONE_OPEN);
+        }
+    }
+    giza_workspace_free(&loaded);
+    remove_dir_recursive(dir);
+}
+
 int main(void) {
     test_date_and_id_validation();
     test_task_roundtrip_and_unknown_fields();
@@ -607,11 +761,14 @@ int main(void) {
     test_atomic_save_and_stray_tmp();
     test_conflict_detection_and_resolution();
     test_clean_workspace_restore();
+    test_repeat_rule_parsing();
+    test_milestone_roundtrip_and_validation();
+    test_milestone_store_save_and_load();
 
     if (g_failures > 0) {
         fprintf(stderr, "test_core: %d failure(s)\n", g_failures);
         return 1;
     }
-    printf("test_core: all 8 test groups passed\n");
+    printf("test_core: all 11 test groups passed\n");
     return 0;
 }

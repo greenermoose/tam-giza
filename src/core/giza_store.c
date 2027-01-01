@@ -192,6 +192,7 @@ static giza_err_t atomic_write_file(const char *path, const char *buf,
 giza_err_t giza_workspace_create(const char *root_path, giza_workspace_t *ws) {
     char *projects_dir = NULL;
     char *tasks_dir = NULL;
+    char *milestones_dir = NULL;
     giza_err_t err;
 
     if (root_path == NULL || root_path[0] == '\0' || ws == NULL) {
@@ -204,13 +205,15 @@ giza_err_t giza_workspace_create(const char *root_path, giza_workspace_t *ws) {
     }
     projects_dir = tam_path_join(root_path, "projects");
     tasks_dir = tam_path_join(root_path, "tasks");
-    if (projects_dir == NULL || tasks_dir == NULL) {
+    milestones_dir = tam_path_join(root_path, "milestones");
+    if (projects_dir == NULL || tasks_dir == NULL || milestones_dir == NULL) {
         err = GIZA_ERR_NOMEM;
         goto fail;
     }
     if (!tam_fs_mkdir_p(root_path, 0755) ||
         !tam_fs_mkdir_p(projects_dir, 0755) ||
-        !tam_fs_mkdir_p(tasks_dir, 0755)) {
+        !tam_fs_mkdir_p(tasks_dir, 0755) ||
+        !tam_fs_mkdir_p(milestones_dir, 0755)) {
         err = GIZA_ERR_IO;
         goto fail;
     }
@@ -220,11 +223,13 @@ giza_err_t giza_workspace_create(const char *root_path, giza_workspace_t *ws) {
     }
     free(projects_dir);
     free(tasks_dir);
+    free(milestones_dir);
     return GIZA_OK;
 
 fail:
     free(projects_dir);
     free(tasks_dir);
+    free(milestones_dir);
     giza_workspace_free(ws);
     return err;
 }
@@ -299,6 +304,86 @@ static giza_err_t load_projects_dir(giza_workspace_t *ws,
         err = giza_workspace_add_project(ws, &proj, NULL);
         if (err != GIZA_OK) {
             giza_project_free(&proj);
+            goto out;
+        }
+    }
+
+out:
+    giza_str_list_free(&names);
+    free(dir);
+    return err;
+}
+
+static giza_err_t load_milestones_dir(giza_workspace_t *ws,
+                                      giza_parse_err_t *perr) {
+    char *dir = tam_path_join(ws->root_path, "milestones");
+    giza_str_list_t names = {0};
+    giza_err_t err;
+    size_t i;
+
+    if (dir == NULL) {
+        return GIZA_ERR_NOMEM;
+    }
+    err = list_dir_sorted(dir, &names);
+    if (err != GIZA_OK) {
+        free(dir);
+        return err;
+    }
+    for (i = 0; i < names.len; i++) {
+        const char *name = names.items[i];
+        char *full;
+        char *buf = NULL;
+        size_t len = 0;
+        uint64_t hash = 0;
+        time_t mtime = 0;
+        giza_milestone_t ms;
+
+        if (is_stray_tmp_name(name)) {
+            err = record_stray(ws, "milestones", name);
+            if (err != GIZA_OK) {
+                goto out;
+            }
+            continue;
+        }
+        if (!has_md_suffix(name) || is_conflict_copy_name(name)) {
+            continue;
+        }
+        full = tam_path_join(dir, name);
+        if (full == NULL) {
+            err = GIZA_ERR_NOMEM;
+            goto out;
+        }
+        err = read_file_and_stat(full, &buf, &len, &hash, &mtime);
+        if (err != GIZA_OK) {
+            free(full);
+            goto out;
+        }
+        giza_milestone_init(&ms);
+        err = giza_parse_milestone(buf, len, &ms, perr);
+        free(buf);
+        if (err != GIZA_OK) {
+            free(full);
+            giza_milestone_free(&ms);
+            goto out;
+        }
+        ms.file_path = full;
+        ms.disk_hash = hash;
+        ms.mtime = mtime;
+        if (ms.read_only) {
+            char warn[256];
+
+            snprintf(warn, sizeof warn,
+                     "milestones/%s uses newer format %d (read-only; upgrade tam-giza)",
+                     name, ms.format_version);
+            err = add_warning(ws, warn);
+            if (err != GIZA_OK) {
+                giza_milestone_free(&ms);
+                goto out;
+            }
+        }
+        err = giza_workspace_add_milestone(ws, &ms, NULL);
+        if (err != GIZA_OK) {
+            giza_milestone_free(&ms);
             goto out;
         }
     }
@@ -532,6 +617,11 @@ giza_err_t giza_workspace_load(const char *root_path, giza_workspace_t *ws,
     err = load_tasks_from_dir(ws, tasks_dir, "tasks", false, perr);
     free(tasks_dir);
     tasks_dir = NULL;
+    if (err != GIZA_OK) {
+        goto fail;
+    }
+
+    err = load_milestones_dir(ws, perr);
     if (err != GIZA_OK) {
         goto fail;
     }
@@ -800,6 +890,104 @@ giza_err_t giza_save_task(giza_workspace_t *ws, giza_task_t *task, bool force) {
     return GIZA_OK;
 }
 
+static char *milestone_target_path(const giza_workspace_t *ws,
+                                   const giza_milestone_t *ms) {
+    char *dir;
+    char *name;
+    char *full;
+    size_t ilen;
+
+    if (ms->file_path != NULL) {
+        return strdup(ms->file_path);
+    }
+    dir = tam_path_join(ws->root_path, "milestones");
+    if (dir == NULL) {
+        return NULL;
+    }
+    ilen = strlen(ms->id);
+    name = malloc(ilen + 4);
+    if (name == NULL) {
+        free(dir);
+        return NULL;
+    }
+    memcpy(name, ms->id, ilen);
+    memcpy(name + ilen, ".md", 4);
+    full = tam_path_join(dir, name);
+    free(name);
+    free(dir);
+    return full;
+}
+
+giza_err_t giza_save_milestone(giza_workspace_t *ws, giza_milestone_t *ms,
+                               bool force) {
+    char *milestones_dir = NULL;
+    char *path = NULL;
+    char *buf = NULL;
+    size_t len = 0;
+    giza_err_t err;
+
+    if (ws == NULL || ws->root_path == NULL || ms == NULL ||
+        ms->id == NULL || !giza_valid_id(ms->id)) {
+        return GIZA_ERR_INVALID;
+    }
+    if (ms->read_only || ms->format_version > GIZA_FORMAT_VERSION) {
+        return GIZA_ERR_UNSUPPORTED_FORMAT;
+    }
+    milestones_dir = tam_path_join(ws->root_path, "milestones");
+    if (milestones_dir == NULL) {
+        return GIZA_ERR_NOMEM;
+    }
+    if (!tam_fs_mkdir_p(milestones_dir, 0755)) {
+        free(milestones_dir);
+        return GIZA_ERR_IO;
+    }
+    free(milestones_dir);
+
+    path = milestone_target_path(ws, ms);
+    if (path == NULL) {
+        return GIZA_ERR_NOMEM;
+    }
+    if (!force) {
+        err = check_disk_conflict(path, ms->disk_hash);
+        if (err == GIZA_ERR_CONFLICT) {
+            if (!ms->conflicted) {
+                ms->conflicted = true;
+                ws->conflicts++;
+            }
+            free(path);
+            return GIZA_ERR_CONFLICT;
+        }
+        if (err != GIZA_OK) {
+            free(path);
+            return err;
+        }
+    }
+    err = giza_format_milestone(ms, &buf, &len);
+    if (err != GIZA_OK) {
+        free(path);
+        return err;
+    }
+    err = atomic_write_file(path, buf, len, &ms->disk_hash, &ms->mtime);
+    free(buf);
+    if (err != GIZA_OK) {
+        free(path);
+        return err;
+    }
+    if (ms->file_path == NULL) {
+        ms->file_path = path;
+    } else {
+        free(path);
+    }
+    ms->dirty = false;
+    if (ms->conflicted) {
+        ms->conflicted = false;
+        if (ws->conflicts > 0) {
+            ws->conflicts--;
+        }
+    }
+    return GIZA_OK;
+}
+
 giza_err_t giza_workspace_save(giza_workspace_t *ws) {
     giza_err_t first_err = GIZA_OK;
     size_t i;
@@ -826,6 +1014,15 @@ giza_err_t giza_workspace_save(giza_workspace_t *ws) {
     for (i = 0; i < ws->tasks_len; i++) {
         if (ws->tasks[i].dirty || ws->tasks[i].disk_hash == 0) {
             giza_err_t err = giza_save_task(ws, &ws->tasks[i], false);
+
+            if (err != GIZA_OK && first_err == GIZA_OK) {
+                first_err = err;
+            }
+        }
+    }
+    for (i = 0; i < ws->milestones_len; i++) {
+        if (ws->milestones[i].dirty || ws->milestones[i].disk_hash == 0) {
+            giza_err_t err = giza_save_milestone(ws, &ws->milestones[i], false);
 
             if (err != GIZA_OK && first_err == GIZA_OK) {
                 first_err = err;
