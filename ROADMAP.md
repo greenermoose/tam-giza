@@ -3,11 +3,11 @@
 Project management for a solopreneur or a small business, in text and in
 a window.
 
-- **Current version:** 0.2.0 on `dev` (PH02 accepted 2027-01-01; PH03
-  0.2.0 `--gui` implemented, awaiting Fred's trial; next 0.2.1)
+- **Current version:** 0.2.0 on `dev` (PH03 0.2.0 `--gui` accepted
+  2027-01-01; next 0.2.1)
 - **Progress:** 2 of 4 phases done (PH01, PH02); PH03 (window mode) is
-  in progress with 0.2.0 (`--gui` on tam-atom) implemented and awaiting
-  Fred's trial.
+  in progress with 0.2.0 (`--gui` on tam-atom) done and accepted by
+  Fred on 2027-01-01.
 - **Versioning:** 0.0.x is research and documents; each later phase
   takes a minor version range, and each milestone a minor version.
 
@@ -63,7 +63,7 @@ a window.
 
 | Version | Milestone | Status |
 | --- | --- | --- |
-| 0.2.0 | `--gui` on tam-atom with shared core, keys and live reload | Implemented (2027-01-01; awaiting Fred's trial) |
+| 0.2.0 | `--gui` on tam-atom with shared core, keys and live reload | Done (2027-01-01, accepted by Fred) |
 | 0.2.1 | Cross-mode parity (`--tui` and `--gui`) and craft | Planned |
 
 ### Phase PH04: Small-business features (0.3.x) — [P04-small-business.md](plans/P04-small-business.md)

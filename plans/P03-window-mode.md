@@ -1,7 +1,7 @@
 # P03: Window mode
 
-- **Status:** in progress (0.2.0 implemented 2027-01-01, awaiting
-  Fred's trial; PH02 accepted 2027-01-01)
+- **Status:** in progress (0.2.0 done 2027-01-01, accepted by Fred;
+  next 0.2.1 cross-mode parity and craft)
 - **Phase:** PH03
 
 ## Goal

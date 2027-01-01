@@ -10,8 +10,9 @@ STATE
   Version 0.2.0 on dev (installed to ~/.local/bin/tam-giza).
   PH02 (0.1.0-0.1.3) is Done: Fred accepted 0.1.3 on 2027-01-01,
   closing P02 and P06.
-  PH03 0.2.0 (--gui on tam-atom) is implemented and awaits Fred's
-  trial: shared presenter/action layer in src/ui/giza_presenter.{h,c},
+  PH03 0.2.0 (--gui on tam-atom) is Done (accepted by Fred on
+  2027-01-01): shared presenter/action layer in
+  src/ui/giza_presenter.{h,c},
   window front end in src/gui/giza_gui.{h,c} with header, 7 tabs,
   atom_rows list/detail toggle, find bar, status line, guide/commands
   modals, capture/clarify/resume/body modals, conflict prompt with
@@ -23,19 +24,12 @@ STATE
 
 NEXT
 
-  1. Fred tries `tam-giza --gui` on a copy of the trial dataset
-     (cp -r playpen/sample-workspace /tmp/giza-trial, then
-     tam-giza -w /tmp/giza-trial --gui): switch tabs by keys and
-     mouse, capture, clarify, edit resume note and body modal, edit
-     a task file externally for live reload, edit externally while
-     saving for the conflict prompt, and confirm --tui parity.
-  2. Implement PH03 0.2.1 (cross-mode parity and craft) per
+  1. Implement PH03 0.2.1 (cross-mode parity and craft) per
      plans/P03-window-mode.md.
 
 WAITING FOR FRED
 
-  Fred to try the installed 0.2.0 --gui build on the trial dataset
-  and accept 0.2.0.
+  Nothing right now; 0.2.0 was accepted on 2027-01-01.
 
 WATCH OUT
 
